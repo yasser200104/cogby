@@ -83,7 +83,7 @@ function waitingLine(brain) {
     const todos = listed.todos || [];
     const waiting = notified.notifications || [];
     if (!todos.length && !waiting.length) return '';
-    const now = new Date();
+    const now = require('../../core/lib/clock.cjs').now();
     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const overdue = todos.filter((todo) => todo.due && todo.due < today).length;
     const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;

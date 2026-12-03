@@ -13,9 +13,32 @@
 //   card          day log only: the entry's `Card:` line names the page the query names
 //
 // Stemmed (porter), so "sandboxes" finds "sandbox".
+//
+// A page's other names (`aliases:` in its frontmatter) count as its title: they are matched with the
+// titles, a page votes once for its best-ranked name, and an alias that holds the query (or is it)
+// is a `title` (or `exact-title`) match. The hit then says which name it was (`alias`). With
+// COGBY_NO_TAGS=1 the other names are not read, and the ranking is 0.4.0's.
+//
+// Richer hits (COGBY_NO_RICH_SEARCH=1 turns all of this off, and a search is then the one above):
+//
+//   tag           a page carrying a theme the query names (`hiring`, `harbor-brains` for "Harbor
+//                 brains"): `tag` says which
+//   ranking       a name (the title or an other name) and a theme come before plain words: first
+//                 exact-title, then title and tag, then all-words, then some-words; the score orders
+//                 within each
+//   lines         the newest dated lines of the page that hold a word of the query, or its newest line
+//                 when none does, so a hit never shows the summary alone. When the best passage is in
+//                 the timeline, those lines are the snippet
+//   changed       the day the page last moved (its newest line, or a fact recorded)
+//   behind        how many days its summary lags behind its newest line, when over 14 (`last-reviewed`)
+//   tags, linked  the themes it carries, and up to three pages that go with it (related.cjs, links)
+//
+// and three options: `since` (only what moved on or after that day, and only those lines), `tag`
+// (only pages carrying it), `sort` (`rank`, the default, or `date`, newest first).
 
 const path = require('path');
 const { withIndex, lookup } = require('./brain.cjs');
+const { off } = require('../lib/switches.cjs');
 
 const RRF_K = 60;
 const POOL = 60;
@@ -83,6 +106,13 @@ function searchIndex(db, query, options = {}) {
   const words = terms(query);
   if (!words.length) return { query, results: [], searched: [] };
   if (options.source === 'log') return searchLog(db, query, words, limit);
+  if (!off('COGBY_NO_RICH_SEARCH', options.env)) return richer(db, query, words, limit, options);
+  return plainIndex(db, query, words, limit, options);
+}
+
+// The ranked hits as 0.4.0 made them (with the other names of tags.cjs), before any richer field.
+// `all` keeps every hit and its page id, for the richer layer.
+function plainIndex(db, query, words, limit, options) {
 
   const sources = db.prepare('SELECT id, path, in_default_search FROM sources').all();
   const folder = new Map(sources.map((source) => [source.id, source.path]));
@@ -95,10 +125,12 @@ function searchIndex(db, query, options = {}) {
        FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid JOIN pages p ON p.id = c.page_id
       WHERE chunks_fts MATCH ? AND ${scope} ORDER BY bm25(chunks_fts) LIMIT ${POOL}`,
   ).all(matchExpr('text', words, joiner), ...searched);
-  const titles = db.prepare(
+  const titled = db.prepare(
     `SELECT c.page_id FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid JOIN pages p ON p.id = c.page_id
       WHERE chunks_fts MATCH ? AND ${scope} ORDER BY bm25(chunks_fts) LIMIT ${POOL}`,
   ).all(matchExpr('title', words, ' OR '), ...searched);
+  const aliases = off('COGBY_NO_TAGS', options.env) ? new Map() : aliasesOf(db, words, scope, searched);
+  const titles = withAliases(titled, aliases);
 
   const hits = new Map();
   const hit = (pageId) => { if (!hits.has(pageId)) hits.set(pageId, { score: 0, lead: null, all: false, some: false, title: false }); return hits.get(pageId); };
@@ -129,14 +161,25 @@ function searchIndex(db, query, options = {}) {
     const title = norm(row.title);
     const titleWords = new Set(title.split(' '));
     let match = entry.all ? 'all-words' : 'some-words';
+    let alias = null;
     if (entry.title && words.every((word) => titleWords.has(word))) match = 'title';
-    if (title === wanted) match = 'exact-title';
+    // An other name that holds every word of the query, then one that is the query, as the title is.
+    const names = (aliases.get(pageId) || {}).names || [];
+    if (match !== 'title') {
+      const holds = names.find((name) => { const own = new Set(name.norm.split(' ')); return words.every((word) => own.has(word)); });
+      if (entry.title && holds) { match = 'title'; alias = holds.alias; }
+    }
+    if (title === wanted) { match = 'exact-title'; alias = null; } else {
+      const same = names.find((name) => name.norm === wanted);
+      if (same) { match = 'exact-title'; alias = same.alias; }
+    }
     let score = entry.score;
     if (match === 'exact-title') score *= 2;
     else if (match === 'title') score *= 1.3;
     if (row.source_id === 'brain') score *= 1.1;
     results.push({
-      source: row.source_id, slug: row.slug, title: row.title, type: row.type, match,
+      ...(options.all ? { id: pageId } : {}),
+      source: row.source_id, slug: row.slug, title: row.title, type: row.type, match, ...(alias ? { alias } : {}),
       part: entry.lead ? entry.lead.part : 'truth', heading: entry.lead ? entry.lead.heading : '',
       snippet: (entry.lead ? entry.lead.snippet : row.truth.slice(0, 220)).replace(/\s+/g, ' ').trim(),
       file: path.join(folder.get(row.source_id) || '', ...row.path.split('/')),
@@ -144,8 +187,135 @@ function searchIndex(db, query, options = {}) {
     });
   }
   results.sort((a, b) => b.score - a.score || (a.slug < b.slug ? -1 : 1));
-  return { query, results: results.slice(0, limit), searched };
+  return { query, results: options.all ? results : results.slice(0, limit), searched };
 }
+
+// The pages whose other names hold any of the words, best first: page id -> { rank, names }, where
+// `names` is every other name of that page ({ alias, norm }). Empty when the index has no alias
+// table yet (one an older Cogby built, before its next sync): search is then 0.4.0's.
+function aliasesOf(db, words, scope, searched) {
+  const found = new Map();
+  try {
+    const rows = db.prepare(
+      `SELECT a.page_id FROM aliases_fts JOIN aliases a ON a.id = aliases_fts.rowid JOIN pages p ON p.id = a.page_id
+        WHERE aliases_fts MATCH ? AND ${scope} ORDER BY bm25(aliases_fts) LIMIT ${POOL}`,
+    ).all(matchExpr('alias', words, ' OR '), ...searched);
+    const all = db.prepare('SELECT alias, norm FROM aliases WHERE page_id = ? ORDER BY id');
+    for (const row of rows) if (!found.has(row.page_id)) found.set(row.page_id, { rank: found.size, names: all.all(row.page_id) });
+  } catch { return new Map(); }
+  return found;
+}
+
+// The title list and the alias list as one list of names: a page is placed at its better rank of
+// the two, a title first on a tie, so a page votes once for its name. No alias found: the titles, as
+// they came.
+function withAliases(titles, aliases) {
+  if (!aliases.size) return titles;
+  const rank = new Map();
+  titles.forEach((row, index) => { if (!rank.has(row.page_id)) rank.set(row.page_id, [index, 0]); });
+  for (const [pageId, hit] of aliases) {
+    const had = rank.get(pageId);
+    if (!had || hit.rank < had[0]) rank.set(pageId, [hit.rank, had ? 0 : 1]);
+  }
+  return [...rank].sort((a, b) => a[1][0] - b[1][0] || a[1][1] - b[1][1] || a[0] - b[0]).map(([page_id]) => ({ page_id }));
+}
+
+// ---- richer hits ----------------------------------------------------------------------------------
+
+const TIER = { 'exact-title': 0, title: 1, tag: 2, 'all-words': 2, 'some-words': 3 };
+const LINKED = 3;
+const isDay = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+
+function richer(db, query, words, limit, options) {
+  const { BrainError } = require('./db.cjs');
+  const mapFor = require('./map-for.cjs');
+  const related = require('./related.cjs');
+  const page = require('./page.cjs');
+  const useTags = !off('COGBY_NO_TAGS', options.env);
+  const since = options.since === undefined || options.since === null || options.since === '' ? null : String(options.since);
+  if (since && !isDay(since)) throw new BrainError('BAD_DATE', `"${since}" is not a day.`, 'Give it as YYYY-MM-DD.');
+  const sort = options.sort || 'rank';
+  if (!['rank', 'date'].includes(sort)) throw new BrainError('USAGE', `Sort by rank or date, not "${sort}".`, 'cogby search "<words>" --sort date');
+  const base = plainIndex(db, query, words, limit, { ...options, all: true });
+  const carried = useTags ? mapFor.carriedThemes(db, options.brain) : new Map();
+  // Only pages carrying a tag: a theme by any spelling, or a page's name (that page, and the pages
+  // tagged with it).
+  let only = null;
+  let onlyTag = null;
+  if (options.tag !== undefined && options.tag !== null && String(options.tag).trim()) {
+    const tags = require('./tags.cjs');
+    const asked = page.tagName(options.tag);
+    const known = tags.knownTags(db, options.brain ? tags.readThemes(options.brain).themes : []);
+    const hit = known.get(asked);
+    const used = new Set([...carried.values()].flatMap((set) => [...set]));
+    if (!hit && !used.has(asked)) {
+      const near = tags.nearest(asked, [...new Set([...used, ...known.keys()])], 3);
+      throw new BrainError('UNKNOWN_TAG', `"${asked}" is not a tag of this brain.`, `${near.length ? `Closest: ${near.join(', ')}. ` : ''}\`cogby tags\` lists them.`);
+    }
+    onlyTag = hit ? hit.tag : asked;
+    const own = hit && hit.kind === 'page' ? db.prepare("SELECT id FROM pages WHERE source_id = 'brain' AND slug = ?").get(hit.slug) : null;
+    only = (id) => (own && own.id === id) || (carried.get(id) || new Set()).has(onlyTag);
+  }
+  // A theme the query names: its pages are hits, ranked with the names.
+  const hits = new Map(base.results.map((hit) => [hit.id, hit]));
+  const named = useTags ? mapFor.themesIn(db, options.brain, query) : [];
+  if (named.length) {
+    const pageRow = db.prepare('SELECT id, source_id, slug, path, title, type, truth, revision, updated_at FROM pages WHERE id = ?');
+    const folder = new Map(db.prepare('SELECT id, path FROM sources').all().map((row) => [row.id, row.path]));
+    for (const [id, set] of carried) {
+      const theme = named.find((entry) => set.has(entry.theme));
+      if (!theme) continue;
+      const had = hits.get(id);
+      if (had) { if (TIER[had.match] > TIER.tag) { had.match = 'tag'; had.tag = theme.theme; } continue; }
+      const row = pageRow.get(id);
+      if (!row || row.source_id !== 'brain' || !searchedIn(base, row.source_id)) continue;
+      hits.set(id, {
+        id, source: row.source_id, slug: row.slug, title: row.title, type: row.type, match: 'tag', tag: theme.theme, part: 'truth', heading: '',
+        snippet: row.truth.slice(0, 220).replace(/\s+/g, ' ').trim(), file: path.join(folder.get(row.source_id) || '', ...row.path.split('/')),
+        revision: row.revision, updated_at: row.updated_at, score: Number((0.5 / RRF_K).toFixed(5)),
+      });
+    }
+  }
+  const stems = [...new Set(words.map(mapFor.stem))];
+  const slugOf = db.prepare('SELECT slug FROM pages WHERE id = ?');
+  const front = db.prepare('SELECT frontmatter FROM pages WHERE id = ?');
+  const links = db.prepare("SELECT to_page AS page FROM links WHERE from_page = ? AND to_page IS NOT NULL AND type != 'named' UNION SELECT from_page AS page FROM links WHERE to_page = ? AND type != 'named'");
+  let results = [];
+  for (const hit of hits.values()) {
+    if (only && !only(hit.id)) continue;
+    if (hit.source !== 'brain') { if (!since) results.push(hit); continue; }
+    const changed = mapFor.changedOn(db, hit.id);
+    if (since && (!changed || changed < since)) continue;
+    const found = mapFor.matchingLines(db, hit.id, stems, 2, 160, since);
+    const lines = found.lines;
+    const behind = mapFor.behindOf((front.get(hit.id) || {}).frontmatter, mapFor.newestLine(db, hit.id));
+    // The page's lines are the snippet when its best passage is in its timeline.
+    if (hit.part === 'timeline' && found.matched && lines.length) hit.snippet = lines.map((line) => `${line.date} | ${line.text}`).join(' … ');
+    const tags = [...(carried.get(hit.id) || [])].sort();
+    const near = [];
+    const add = (id) => {
+      if (near.length >= LINKED || id === hit.id) return;
+      const row = slugOf.get(id);
+      if (row && !/^archive\//i.test(row.slug) && !near.includes(row.slug)) near.push(row.slug);
+    };
+    if (useTags) related.of(db, hit.id, { types: ['tag'] }).forEach((link) => add(link.page));
+    if (useTags) related.of(db, hit.id, { types: ['shared-tag'] }).filter((link) => link.weight >= 0.5).forEach((link) => add(link.page));
+    links.all(hit.id, hit.id).forEach((row) => add(row.page));
+    results.push({ ...hit, ...(changed ? { changed } : {}), ...(behind ? { behind } : {}), ...(tags.length ? { tags } : {}), ...(near.length ? { linked: near } : {}), ...(lines.length ? { lines } : {}) });
+  }
+  const tier = (hit) => (TIER[hit.match] === undefined ? 2 : TIER[hit.match]);
+  const byDate = (a, b) => ((b.changed || '') < (a.changed || '') ? -1 : (b.changed || '') > (a.changed || '') ? 1 : 0);
+  results.sort(sort === 'date'
+    ? (a, b) => byDate(a, b) || tier(a) - tier(b) || b.score - a.score || (a.slug < b.slug ? -1 : 1)
+    : (a, b) => tier(a) - tier(b) || b.score - a.score || (a.slug < b.slug ? -1 : 1));
+  results = results.slice(0, limit).map(({ id, ...hit }) => hit);
+  return {
+    query, results, searched: base.searched, ...(named.length ? { themes: named.map((entry) => entry.theme) } : {}),
+    ...(since ? { since } : {}), ...(onlyTag ? { tag: onlyTag } : {}), ...(sort !== 'rank' ? { sort } : {}),
+  };
+}
+
+const searchedIn = (base, source) => base.searched.includes(source);
 
 function search(brain, query, options = {}) {
   const { BrainError } = require('./db.cjs');
@@ -156,7 +326,7 @@ function search(brain, query, options = {}) {
     // `index_as_of`: when the files were last read into the index, so a reader can tell how old the
     // answer may be. `background_sync` is there when a sync is on its way: a file changed outside
     // Cogby since then is found by the next search.
-    return { ...searchIndex(db, query, options), index: stats.index, index_as_of: stats.synced_at || null, ...(stats.background ? { background_sync: stats.background } : {}) };
+    return { ...searchIndex(db, query, { ...options, brain }), index: stats.index, index_as_of: stats.synced_at || null, ...(stats.background ? { background_sync: stats.background } : {}) };
   };
   // The day log grows after every turn, and a turn in a linked folder starts no sync. A search that
   // names it reads the log folder first, so the turn that just ended is found: days that did not

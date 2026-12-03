@@ -144,7 +144,8 @@ function pageBody(db, row, decisions) {
     parts.push(['## Timeline', ...lines.slice(0, TIMELINE).map((line) => `- **${line.date}** ${page.oneLine(line.summary)}${line.source ? ` (source: ${clip(page.oneLine(line.source), SOURCE_CHARS)})` : ''}`),
       ...(lines.length > TIMELINE ? [`- ${lines.length - TIMELINE} earlier line${lines.length - TIMELINE === 1 ? '' : 's'}, kept in Cogby.`] : [])].join('\n'));
   }
-  return parts.join('\n\n');
+  // A wiki link reads as its name in Notion: [[Dana]] is Dana, [[areas/people/dana|Dana]] is Dana.
+  return parts.join('\n\n').replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2').replace(/\[\[([^\]]+)\]\]/g, '$1');
 }
 
 function decisionLine(entry, withPage) {

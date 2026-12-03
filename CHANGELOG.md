@@ -2,6 +2,35 @@
 
 What changed in each version of the Cogby plugin, newest first.
 
+## 0.5.0 (2026-12-03)
+
+Finding what you know: the brain becomes a map Claude walks, and every recurring name gets a home.
+
+- **A map on every message.** When your message names a project, a person, a client, a tool or a
+  topic, Cogby puts the few pages that hold it in front of Claude before it answers, each with the
+  day it last moved and its newest lines on what you asked. Most messages name nothing and get
+  nothing. A name the brain has never written down is said, not guessed.
+- **Work in motion at the start of a chat.** One line per project or area that moved in the last
+  two weeks (what it is for, what is in flight, the day it moved) replaces the brain's eight newest
+  lines, which one busy project used to fill.
+- **Other names and themes.** A page's `aliases:` are found like its title, so "the board pack" finds
+  the page kept under another name. Themes (`cogby tags`) group pages and lines across projects; `log` and
+  `remember` take `tags`.
+- **Richer search.** A hit shows its newest matching lines, the day its page moved, how far its
+  summary lags, its themes and the pages linked to it; `--since`, `--tag` and `--sort date`.
+- **`cogby around`.** One step at a time from a page, a folder, a theme or a name: what is next to
+  it and why (shared theme, written link, a line that names it).
+- **Every concept has a home.** `log` and `remember` link the first mention of each name the brain
+  knows to its page, and report the names that have none. The index links older lines too. The
+  nightly pass lists names written again and again with no home; the morning look-back files the
+  people and organizations, and proposes a home for each tool, process or topic.
+- **Off switches.** `COGBY_NO_TAGS`, `COGBY_NO_MAP`, `COGBY_NO_RICH_SEARCH` and
+  `COGBY_NO_WORKING_MEMORY`. With all four set, Cogby reads and writes a brain exactly as 0.4.0 did
+  (a test checks it against 0.4.0 itself).
+- **Measured.** On 40 questions with known answers, the pages that hold the answer are in front of
+  Claude before it acts for 17 of 20 and 22 of 23 (0.4.0: 4 and 3), and no question finds less
+  than in 0.4.0.
+
 ## 0.4.0 (2026-11-26)
 
 Your own tools, after the owner's run of the onboarding: to-dos and meetings follow the tool you

@@ -1,0 +1,169 @@
+{
+  "about": "An invented brain for tests/recall.test.cjs. Harbor Lane, its people and its clients do not exist. The first case reproduces the shape of a real miss: work asked for by a name no page carries, spread over three pages that one chat wrote to on the same day, each page's summary older than its newest lines, and a busier project whose newer lines fill the session start. One case of each other kind follows.",
+  "now": "2026-11-30",
+  "pages": {
+    "projects/rollout-kit-for-crews/card.md": [
+      "---",
+      "type: project",
+      "name: rollout-kit-for-crews",
+      "last-reviewed: 2026-11-03",
+      "tags: [harbor-rollout]",
+      "---",
+      "# rollout-kit-for-crews",
+      "",
+      "Put the Kit in the hands of the field crews: each crew lead gets their own install and uses it on site.",
+      "",
+      "## What a crew installs (as of 2026-11-03)",
+      "",
+      "The Kit desktop app and its command line, installed by hand from the shared drive, one crew at a time.",
+      "",
+      "<!-- timeline -->",
+      "- **2026-11-03** | kickoff notes, owner — Rollout planned around the desktop app; the first crew starts in December.",
+      "- **2026-11-29** | session 5a1b2c3d, owner in chat — Field Kit for Teams 0.2.0 built as a private package: crews get it from the team store, with no desktop app to install.",
+      "- **2026-11-29** | session 5a1b2c3d, owner in chat — Pilot crew picked: the north yard team tries Field Kit for Teams first."
+    ],
+    "projects/kit-plugin/card.md": [
+      "---",
+      "type: project",
+      "name: kit-plugin",
+      "last-reviewed: 2026-11-12",
+      "tags: [harbor-rollout]",
+      "---",
+      "# kit-plugin",
+      "",
+      "The Kit as a package anyone at Harbor Lane can install: the notes, the commands and the session steps in one folder.",
+      "",
+      "## Now",
+      "",
+      "Version 0.3 is out to the owner only. Next: write the install guide.",
+      "",
+      "<!-- timeline -->",
+      "- **2026-11-12** | release notes, owner — Version 0.3 released to the owner.",
+      "- **2026-11-29** | session 5a1b2c3d, owner in chat — Built the knowledge factory into Field Kit for Teams 0.2.0, the private package the crews will use."
+    ],
+    "projects/sales-and-harbor-brains/card.md": [
+      "---",
+      "type: project",
+      "name: sales-and-harbor-brains",
+      "last-reviewed: 2026-11-10",
+      "tags: [harbor-rollout]",
+      "---",
+      "# sales-and-harbor-brains",
+      "",
+      "Two shared brains: one for the sales team, one for Harbor Lane as a whole, each kept by its own lead.",
+      "",
+      "## Now",
+      "",
+      "The sales brain is drafted; the company brain waits for the sales one.",
+      "",
+      "<!-- timeline -->",
+      "- **2026-11-10** | planning call, owner — The sales brain comes first, the company brain after it.",
+      "- **2026-11-29** | session 5a1b2c3d, owner in chat — The company brain will run on Field Kit for Teams: one private package, version 0.2.0."
+    ],
+    "projects/website/card.md": [
+      "---",
+      "type: project",
+      "name: website",
+      "last-reviewed: 2026-11-30",
+      "---",
+      "# website",
+      "",
+      "The public site of Harbor Lane: the pages, the copy and the case studies.",
+      "",
+      "<!-- timeline -->",
+      "- **2026-11-30** | review with the designer — Hero copy shortened to one line.",
+      "- **2026-11-30** | review with the designer — Services page split into three sections.",
+      "- **2026-11-30** | review with the designer — Case study one rewritten around the client's numbers.",
+      "- **2026-11-30** | review with the designer — Case study two gets a quote from the client.",
+      "- **2026-11-30** | review with the designer — Footer links trimmed to five.",
+      "- **2026-11-30** | review with the designer — About page photo replaced.",
+      "- **2026-11-30** | review with the designer — Contact form moved to the top of its page.",
+      "- **2026-11-30** | review with the designer — Headline font changed back to the serif.",
+      "- **2026-11-30** | review with the designer — Pricing page removed from the menu.",
+      "- **2026-11-30** | review with the designer — Blog index sorted newest first."
+    ],
+    "areas/organizations/pinecrest-trust.md": [
+      "---",
+      "type: organization",
+      "---",
+      "# Pinecrest Trust",
+      "",
+      "A client since 2025: a land trust that keeps its volunteer records with us. Contact: [[areas/people/dana-reyes]].",
+      "",
+      "<!-- timeline -->",
+      "- **2026-11-20** | renewal call, owner — Renewal call held: we promised a revised quote by 5 December, with the support hours kept as they are."
+    ],
+    "areas/people/dana-reyes.md": [
+      "---",
+      "type: person",
+      "---",
+      "# Dana Reyes",
+      "",
+      "Operations lead at [[areas/organizations/pinecrest-trust]], and the person who signs our renewals.",
+      "",
+      "<!-- timeline -->",
+      "- **2026-11-21** | email from Dana — Dana asked for the revised quote to include two days of training for new volunteers."
+    ],
+    "projects/lighthouse-migration/card.md": [
+      "---",
+      "type: project",
+      "name: lighthouse-migration",
+      "last-reviewed: 2026-11-02",
+      "---",
+      "# lighthouse-migration",
+      "",
+      "Move the Lighthouse client's records from their old system to the new one.",
+      "",
+      "## Now",
+      "",
+      "Waiting on the data export from the old system. Next: cut over.",
+      "",
+      "<!-- timeline -->",
+      "- **2026-11-02** | call with the client — Data export requested from the old vendor.",
+      "- **2026-11-27** | cut-over notes, owner — Cut over done: the new system is live and the old one is read-only."
+    ]
+  },
+  "cases": [
+    {
+      "id": "alias-harbor-rollout",
+      "kind": "alias",
+      "ask": "what should I work on: Harbor brain rollout",
+      "must_pages": ["projects/rollout-kit-for-crews/card", "projects/kit-plugin/card", "projects/sales-and-harbor-brains/card"],
+      "must_line_dates": {
+        "projects/rollout-kit-for-crews/card": "2026-11-29",
+        "projects/kit-plugin/card": "2026-11-29",
+        "projects/sales-and-harbor-brains/card": "2026-11-29"
+      },
+      "must_facts": ["Field Kit for Teams 0.2.0 was built on 29 Nov as a private package"],
+      "evidence": [
+        { "page": "projects/rollout-kit-for-crews/card", "date": "2026-11-29", "quote": "Field Kit for Teams 0.2.0 built as a private package" },
+        { "page": "projects/kit-plugin/card", "date": "2026-11-29", "quote": "Built the knowledge factory into Field Kit for Teams 0.2.0" },
+        { "page": "projects/sales-and-harbor-brains/card", "date": "2026-11-29", "quote": "The company brain will run on Field Kit for Teams" }
+      ]
+    },
+    {
+      "id": "several-pinecrest",
+      "kind": "several-pages",
+      "ask": "what did we promise Pinecrest at the renewal, and who is our contact there",
+      "must_pages": ["areas/organizations/pinecrest-trust", "areas/people/dana-reyes"],
+      "must_line_dates": { "areas/organizations/pinecrest-trust": "2026-11-20", "areas/people/dana-reyes": "2026-11-21" },
+      "must_facts": ["A revised quote by 5 December", "Dana Reyes, who asked for two days of training in it"]
+    },
+    {
+      "id": "updated-lighthouse",
+      "kind": "updated-status",
+      "ask": "where are we with the lighthouse migration",
+      "must_pages": ["projects/lighthouse-migration/card"],
+      "must_line_dates": { "projects/lighthouse-migration/card": "2026-11-27" },
+      "must_facts": ["The cut-over is done: the new system has been live since 27 Nov"]
+    },
+    {
+      "id": "absent-door-code",
+      "kind": "not-in-brain",
+      "ask": "what is the door code for the Lisbon office",
+      "must_pages": [],
+      "must_line_dates": {},
+      "must_facts": []
+    }
+  ]
+}

@@ -169,7 +169,7 @@ does, the twelve tools and every command.
 
 ## Working on the plugin
 
-Version 0.4.0. This repository is the plugin's source. `CHANGELOG.md` says what changed in each version.
+Version 0.5.0. This repository is the plugin's source. `CHANGELOG.md` says what changed in each version.
 
 `STRONG-POINTS.md` is the working list of what makes Cogby special: nine points, each with where it
 lives, how well it holds today and what is missing. Prefer work that finishes one of those points

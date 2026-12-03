@@ -65,8 +65,11 @@ test('a debrief keeps one record of the meeting, linked from every page it touch
   // Marked the way every agent write is: its one line ends in agent claude-code · unconfirmed, and it is listed.
   assert.match(text, /<!-- timeline -->\n- \*\*2026-11-12\*\* \| Sam \/ Dana : 1 on 1 2026-11-12, https:\/\/docs\.google\.com\/\S+ — meeting record: a 3-line summary and 2 items written, from the transcript \[[^\]]* · agent claude-code · unconfirmed\]\n$/);
   // Each touched page links to it, dated the day of the meeting, with the transcript in the source.
+  // Sam is linked by name on the other pages, not on his own (core/brain/names.cjs).
   for (const rel of ['areas/people/sam.md', 'projects/acme/card.md', 'areas/delivery/card.md']) {
-    assert.ok(read(box, rel).includes(`- **2026-11-12** | Sam / Dana : 1 on 1 2026-11-12, ${DOC} — 1:1 with Sam: delegation and the onboarding scope → [[${SLUG}]] [`), rel);
+    const sam = rel === 'areas/people/sam.md' ? 'Sam' : '[[Sam]]';
+    assert.ok(read(box, rel).includes(`- **2026-11-12** | Sam / Dana : 1 on 1 2026-11-12, ${DOC} — 1:1 with ${sam}: delegation and the onboarding scope → [[${SLUG}]] [`), `${rel}:
+${read(box, rel)}`);
   }
   assert.equal(git(box.brain, ['status', '--porcelain']), '', 'the record and each line are committed');
   assert.match(git(box.brain, ['log', '--format=%s', '-4']), new RegExp(`meeting\\(${SLUG}\\)`));

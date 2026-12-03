@@ -237,7 +237,7 @@ function list(brain, options = {}) {
       const target = brainLib.lookup(db, options.page, { source: 'brain' });
       if (!target) throw new BrainError('NOT_FOUND', `No page "${options.page}" in the brain.`, '`cogby search "<words>"` finds one.');
       about = target.slug;
-      const near = new Set(db.prepare('SELECT from_page AS a, to_page AS b FROM links WHERE (from_page = ? OR to_page = ?) AND to_page IS NOT NULL').all(target.id, target.id)
+      const near = new Set(db.prepare("SELECT from_page AS a, to_page AS b FROM links WHERE (from_page = ? OR to_page = ?) AND to_page IS NOT NULL AND type != 'named'").all(target.id, target.id)
         .map((link) => (link.a === target.id ? link.b : link.a)));
       rows = rows.filter((row) => near.has(row.id));
     }

@@ -27,6 +27,8 @@
 // the hook's exit code is passed back. Not require(): a hook run as main and a hook loaded as a
 // module are not the same program. One hook is not waited for: session-wrapup is started as a
 // detached helper and this file returns at once (the reason is at the hand-over, further down).
+// One is the exception the other way: prompt-pointers, run on every message, is loaded and run in
+// this process when it says it can be (it exports `respond`), so a message pays for one Node start.
 //
 // Two hooks also start the background sync that keeps the brain's index up to date: brain-context
 // (a session starts) and capture-log (a turn ended in the brain). It is a detached process this file does not
@@ -104,18 +106,21 @@ function program(brain) {
   return null;
 }
 
-// Cogby's hooks are a brain's: a session in any other folder hears nothing from them, with three
+// Cogby's hooks are a brain's: a session in any other folder hears nothing from them, with four
 // exceptions. brain-context runs anywhere: outside a brain it names the person's default brain (the
 // one brains.json records, set by `/cogby:onboarding`) in a line or two, and when there is no brain at all
-// it says so once and names the command that makes one. capture-log runs anywhere there is a default
+// it says so once and names the command that makes one. prompt-pointers runs anywhere too, and finds
+// its brain exactly as brain-context does (brain.cjs findBrain), so the session that was told about a
+// brain at its start is given that brain's map on each message. capture-log runs anywhere there is a default
 // brain, and is told which one (`--place-of`): it writes the day's log only when the folder is a
 // place of that brain with a role that works on its page, and is silent everywhere else.
 // session-wrapup is told the same way, and outside a brain does one thing: in such a place it commits
 // the day's log to the brain, a plain git commit with no model, and starts no wrap-up. For all three
 // the program is the default brain's, or this plugin itself.
+const ANYWHERE = HOOK === 'brain-context' || HOOK === 'prompt-pointers';
 const here = brainAt(process.env.CLAUDE_PROJECT_DIR || process.cwd());
 let usual = null;
-if (!here && (HOOK === 'brain-context' || HOOK === 'capture-log' || HOOK === 'session-wrapup')) {
+if (!here && (ANYWHERE || HOOK === 'capture-log' || HOOK === 'session-wrapup')) {
   try {
     const named = JSON.parse(fs.readFileSync(path.join(configDir(process.env), 'brains.json'), 'utf8').replace(/^\uFEFF/, '')).default;
     // A private brain is never the fallback (core/brain/brain.cjs isPrivate): its marker says so. A
@@ -126,11 +131,37 @@ if (!here && (HOOK === 'brain-context' || HOOK === 'capture-log' || HOOK === 'se
   } catch { /* none recorded */ }
 }
 const brain = here || usual;
-if (!brain && HOOK !== 'brain-context') process.exit(0);
+if (!brain && !ANYWHERE) process.exit(0);
 const own = path.resolve(__dirname, '..', '..');
 const engine = brain ? program(brain) : (isProgram(own) ? own : null);
 if (!brain && !engine) process.exit(0);
 if (!engine) fail(`no Cogby program for the brain at ${brain} (none above it, and no install record names it; \`cogby init\` in that folder records one)`);
+
+// prompt-pointers runs on every message, so it is the one hook run inside this process: a second
+// Node start would cost as much as the map itself. Only a program whose hook says it can be run so
+// (it exports `respond`) is; an older one is run as a child like every other hook. Silent on any
+// error: a message is never held up by its map. Before the spawn module is loaded: it is not needed.
+// The hook finds its brain itself, as brain-context does: `brain` above only chose the program.
+if (HOOK === 'prompt-pointers') {
+  let mod = null;
+  try { mod = require(path.join(engine, '.claude', 'hooks', 'prompt-pointers.cjs')); } catch { mod = null; }
+  if (mod && typeof mod.respond === 'function' && typeof mod.reply === 'function') {
+    let input = '';
+    const quit = setTimeout(() => process.exit(0), 3000);
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk) => { input += chunk; });
+    process.stdin.on('error', () => process.exit(0));
+    process.stdin.on('end', () => {
+      clearTimeout(quit);
+      try {
+        const out = mod.reply(mod.respond(JSON.parse(input || '{}')));
+        if (out) process.stdout.write(out);
+      } catch { /* silence */ }
+      process.exit(0);
+    });
+    return;
+  }
+}
 
 // The program's own spawn module, the one door to child_process (spawn-chokepoint.test), and the only
 // thing this file loads from the program it found.

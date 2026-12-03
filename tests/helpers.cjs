@@ -82,4 +82,18 @@ function onboardingSkill() {
   return { text, batches, prose, flat: text.replace(/\s+/g, ' ') };
 }
 
-module.exports = { ROOT, CLI, HOOK, sandbox, cogby, json, newBrain, hook, git, onboardingSkill };
+// Cogby 0.4.0's program, written out of the repository's history into `dir` with an index file of its
+// own (the checkout's index and working tree are not touched), for the tests that hold this version
+// to what 0.4.0 does. null when the history does not hold it (a shallow clone).
+const RELEASE = '4d83df4'; // Version 0.4.0
+function release(dir) {
+  const out = path.join(dir, 'cogby-0.4.0');
+  if (fs.existsSync(path.join(out, 'core', 'brain', 'cli.cjs'))) return out;
+  fs.mkdirSync(out, { recursive: true });
+  const run = spawnSync('git', ['-C', ROOT, `--work-tree=${out}`, 'checkout', RELEASE, '--', 'core', '.claude/hooks', '.claude-plugin', 'package.json', 'AGENTS.md'], {
+    encoding: 'utf8', env: { ...process.env, GIT_INDEX_FILE: path.join(dir, 'release.index') },
+  });
+  return run.status === 0 && fs.existsSync(path.join(out, 'core', 'brain', 'cli.cjs')) ? out : null;
+}
+
+module.exports = { ROOT, CLI, HOOK, sandbox, cogby, json, newBrain, hook, git, onboardingSkill, release };

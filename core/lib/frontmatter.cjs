@@ -40,6 +40,40 @@ function unsetFrontmatterField(content, field) {
   return m[1] + body + m[3] + content.slice(m[0].length);
 }
 
+// One list in a frontmatter block, in any of the three ways it is written:
+//   key: [a, "b, c"]        key: one value        key:
+//                                                   - a
+//                                                   - b
+// `fm` is the text between the two `---` lines. A `#` after a space starts a comment, as YAML reads
+// it. The one parser for every list a page carries: a page's other names (`aliases:`, read by the
+// index and by graph-scan.cjs) and its tags (`tags:`). The first `key:` line wins.
+function readList(fm, key) {
+  const lines = String(fm || '').split(/\r?\n/);
+  const at = lines.findIndex((line) => line.startsWith(`${key}:`));
+  if (at === -1) return [];
+  const clean = (value) => value.trim().replace(/^(["'])([\s\S]*)\1$/, '$2').trim();
+  const out = [];
+  const value = lines[at].slice(key.length + 1).replace(/\s+#.*$/, '').trim();
+  if (value.startsWith('[')) out.push(...splitInline(value.replace(/^\[/, '').replace(/\]$/, '')).map(clean));
+  else if (value) out.push(clean(value));
+  else {
+    for (let j = at + 1; j < lines.length && /^\s+-(\s|$)/.test(lines[j]); j++) out.push(clean(lines[j].replace(/^\s+-\s*/, '').replace(/\s+#.*$/, '')));
+  }
+  return [...new Set(out.filter(Boolean))];
+}
+
+// `a, "b, c", d` cut at the commas that are not inside quotes.
+function splitInline(text) {
+  const out = [];
+  let current = '';
+  let quote = null;
+  for (const ch of text) {
+    if (quote) { if (ch === quote) quote = null; current += ch; } else if (ch === '"' || ch === "'") { quote = ch; current += ch; } else if (ch === ',') { out.push(current); current = ''; } else current += ch;
+  }
+  out.push(current);
+  return out;
+}
+
 function readSection(body, name) {
   const re = new RegExp(`(?:^|\\n)##\\s+${name}\\b([\\s\\S]*?)(?=\\n##\\s|$)`, 'i');
   const m = re.exec(body);
@@ -55,4 +89,4 @@ function replaceSection(body, name, text) {
   return next === -1 ? `${body.replace(/\s*$/, '')}\n\n${block}` : body.slice(0, next).replace(/\s*$/, '\n\n') + block + body.slice(next).replace(/^\n+/, '');
 }
 
-module.exports = { parseFrontmatter, setFrontmatterField, unsetFrontmatterField, readSection, replaceSection };
+module.exports = { parseFrontmatter, setFrontmatterField, unsetFrontmatterField, readList, readSection, replaceSection };

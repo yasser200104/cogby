@@ -54,9 +54,25 @@ or domain on that area's card, a fact about a person on `areas/people/<slug>`.
   `node core/ops/new.cjs project <slug>` or `area <slug>` (`person`, `organization --kind …`), then write.
 - **No page, and it is a one-off:** it is a note, not a page.
 
+**Every concept has one home.** Whatever the item is, each thing it names that will come up again
+(a person, a client or vendor, a tool or system, a process, a recurring topic) needs a home, so
+every later mention links to it:
+- **Has a home under another name** ("the mirror" for the Notion update): add the name to that
+  page's `aliases:` (it changes the page: ask the owner first, in Step 4).
+- **A person:** `node core/ops/new.cjs person <slug>`. **A client, partner or vendor:**
+  `organization <slug> --kind …`. Then one `remember` saying who or what it is, sourced like the item.
+- **A tool, system, process or topic:** a page in the area it belongs to (`areas/<area>/<slug>`,
+  one `remember` saying what it is), or a theme on `cogby tags` when it runs across areas.
+A `log` or `remember` result lists what it linked (`linked`) and the names with no home
+(`no_page`). Write names as the owner does ("Rafael", "the demo package"): Cogby links the first
+mention of each to its home.
+
 The `source` is where the item came from, said so the owner could find it again: "call with Amina
 2026-11-11", "email from the landlord", "said in session 2026-11-11". A line with no source is
 refused; do not invent one.
+
+Tag a line or a fact from the brain's list (`cogby tags`): `tags` on `log` or `remember`. A project,
+area, person or organization is a tag by its page's name. A new tag only when none fits: `new_tag: true`, and say so in Step 4.
 
 Before `remember`, read the page's facts table. Same claim: skip it. An older claim this one
 corrects: pass `replaces` with its row number, so the old one is marked superseded. Nothing is

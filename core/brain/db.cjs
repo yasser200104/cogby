@@ -42,9 +42,34 @@ const path = require('path');
 // when it names none). Read from the files like every other column, so the rows are rebuilt once.
 const SCHEMA_VERSION = 7;
 const INDEX_FILE = ['.cogby', 'index.db'];
-const TABLES = ['sources', 'pages', 'chunks', 'chunks_fts', 'links', 'timeline_entries', 'facts', 'meta'];
+const TABLES = ['sources', 'pages', 'chunks', 'chunks_fts', 'links', 'timeline_entries', 'facts', 'meta', 'tags', 'aliases', 'aliases_fts', 'names_from', 'related'];
 // Made on open when missing, so an index built before the table existed was not rebuilt for it.
 const META = 'CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)';
+
+// A page's tags and other names (page.cjs: `tags:` and `aliases:` in its frontmatter, and the `#tag`
+// part of a line's or a fact's tail). Added after version 7 the way META was, not by a new version:
+// made on open when missing. A version bump would make two Cogbys on one machine (an older plugin
+// beside a newer one, both reading the same brain) drop and rebuild each other's index on every
+// open; an older one simply never looks at these tables.
+//   tags      one row per tag on a page (kind 'page'), on a line ('line', ref: the line's id from
+//             confirm.cjs lineId, date: its date) or on a fact ('fact', ref '#<row>'). The tag is kept
+//             as written; which theme it belongs to is read from the brain's list when asked
+//             (core/brain/tags.cjs), so changing the list rewrites no row.
+//   aliases   a page's other names, with `norm` (page.cjs nameKey) for an exact match, and
+//             aliases_fts beside it for words, stemmed as page titles are.
+//   names_from  for each page, the content hash its rows above were read from. An older Cogby that
+//             reads a page again, or removes it, leaves these rows as they were: a sync compares the
+//             hash with the page's own and reads again what moved (staleNames).
+const NAMES = `
+CREATE TABLE IF NOT EXISTS tags (page_id INTEGER NOT NULL, tag TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL DEFAULT '', date TEXT);
+CREATE INDEX IF NOT EXISTS tags_page ON tags (page_id);
+CREATE INDEX IF NOT EXISTS tags_tag ON tags (tag);
+CREATE TABLE IF NOT EXISTS aliases (id INTEGER PRIMARY KEY, page_id INTEGER NOT NULL, alias TEXT NOT NULL, norm TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS aliases_page ON aliases (page_id);
+CREATE INDEX IF NOT EXISTS aliases_norm ON aliases (norm);
+CREATE VIRTUAL TABLE IF NOT EXISTS aliases_fts USING fts5 (alias, tokenize = 'porter unicode61');
+CREATE TABLE IF NOT EXISTS names_from (page_id INTEGER PRIMARY KEY, content_hash TEXT NOT NULL);
+`;
 
 const SCHEMA = `
 CREATE TABLE sources (
@@ -188,9 +213,44 @@ function open(brain, options = {}) {
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     fresh = true;
   }
-  if (!db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get()) db.exec(META);
+  if (!hasTable(db, 'meta')) db.exec(META);
+  names(db);
+  // Which pages go together (related.cjs), made when missing like the tag tables, filled by a sync.
+  require('./related.cjs').ensure(db);
   if (!memory && !existed) ensureIgnored(brain);
   return { db, fresh, memory };
+}
+
+const hasTable = (db, name) => !!db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+
+// The tag and alias tables, made when missing. Made new, they hold nothing read from any page yet,
+// so nothing is recorded as read either. Which pages to read again is a sync's (staleNames): until
+// then a read of an index 0.4.0 built answers as 0.4.0 would.
+function names(db) {
+  const missing = ['tags', 'aliases', 'aliases_fts'].some((table) => !hasTable(db, table));
+  if (missing || !hasTable(db, 'names_from')) db.exec(NAMES);
+  if (missing) db.exec('DELETE FROM names_from');
+}
+
+// Before a sync reads the files: the tag and alias rows made true again for the pages an older Cogby
+// (0.4.0 knows none of these tables) read again or removed since they were made.
+//   - rows of a page that is gone are removed;
+//   - a page whose content changed since its rows were read is marked changed, so this sync, quick or
+//     full, reads it again (its rows are replaced with its other rows);
+//   - a page never read for names (an index 0.4.0 made, a page 0.4.0 added) is read again when it may
+//     carry names (frontmatter with `aliases` or `tags`, a tail with a `#tag`), and recorded as read
+//     with none when it cannot.
+// Nothing is rebuilt. Run inside the sync's own transaction, before it reads any source.
+function staleNames(db) {
+  const gone = 'NOT IN (SELECT id FROM pages)';
+  db.exec(`DELETE FROM aliases_fts WHERE rowid IN (SELECT id FROM aliases WHERE page_id ${gone})`);
+  for (const table of ['aliases', 'tags', 'names_from']) db.exec(`DELETE FROM ${table} WHERE page_id ${gone}`);
+  db.exec(`UPDATE pages SET content_hash = '', mtime_ms = -1 WHERE id IN (
+    SELECT n.page_id FROM names_from n JOIN pages p ON p.id = n.page_id WHERE n.content_hash != p.content_hash)`);
+  const unread = 'id NOT IN (SELECT page_id FROM names_from)';
+  db.exec(`UPDATE pages SET content_hash = '', mtime_ms = -1 WHERE ${unread} AND (frontmatter LIKE '%"aliases"%' OR frontmatter LIKE '%"tags"%'
+    OR id IN (SELECT page_id FROM chunks WHERE text LIKE '%· #%'))`);
+  db.exec(`INSERT INTO names_from (page_id, content_hash) SELECT id, content_hash FROM pages WHERE ${unread} AND content_hash != ''`);
 }
 
 function transaction(db, work) {
@@ -216,4 +276,4 @@ function removeIndex(brain) {
   return removed;
 }
 
-module.exports = { SCHEMA_VERSION, BrainError, open, transaction, syncedAt, stampSynced, indexPath, indexEnabled, removeIndex, ensureIgnored, IGNORE_RULES };
+module.exports = { SCHEMA_VERSION, BrainError, open, transaction, staleNames, syncedAt, stampSynced, indexPath, indexEnabled, removeIndex, ensureIgnored, hasTable, loadSqlite, IGNORE_RULES };

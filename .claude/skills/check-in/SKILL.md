@@ -24,7 +24,7 @@ the scheduled routines still scheduled, and did any miss a run. It speaks only w
 5. **Evening only:** today's `.cogby/self/log/<YYYY-MM-DD>.md` and `note` (`list`) for today.
 6. **Weekly only:** each active project's `card.md` (Now, Next and its newest timeline lines), and
    `cogby dream` for stale pages and
-   facts that no longer hold up.
+   facts that no longer hold up, and `cogby tags check` (near-duplicate tags, tags used once: one line under Drop?).
 7. **Evening and weekly:** the decision log. Evening: `cogby decisions --since <today>`. Weekly:
    `cogby decisions --since <seven days ago>` (its last line counts them by who made the call),
    `cogby decisions --due` (review date reached, not reviewed yet),

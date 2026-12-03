@@ -209,6 +209,15 @@ function writePage(brain, ref, mutate, options = {}) {
       try {
         indexFile(db, brainSource, { rel, size: stat.size, mtimeMs: Math.floor(stat.mtimeMs) }, next, crypto.createHash('sha1').update(next).digest('hex'));
         resolveLinks(db);
+        // The people and organizations this page names (core/brain/names.cjs); every page, when a
+        // person or organization is written for the first time, since their name is new to all of them.
+        try {
+          const names = require('./names.cjs');
+          const row = db.prepare("SELECT id FROM pages WHERE source_id = 'brain' AND slug = ?").get(parsed.slug);
+          if (row) names.namedLinks(db, names.isEntity(parsed.slug) && !before ? {} : { page: row.id });
+        } catch { /* links by name are a help, never a reason to fail a write */ }
+        // The pages that go together are rebuilt by the next sync, the one started after the turn.
+        require('./related.cjs').stale(db);
         db.exec('COMMIT');
       } catch (error) { try { db.exec('ROLLBACK'); } catch { /* keep the first error */ } throw error; }
     } catch (error) {
@@ -354,6 +363,8 @@ function append(brain, ref, summary, options, record) {
   const date = options.date || logDate || today();
   if (!page.isDate(date)) throw new BrainError('BAD_DATE', `"${date}" is not a date.`, 'Use YYYY-MM-DD.');
   const by = record ? recorder(brain, options) : writer(brain, options);
+  // The tags log() checked against the list (core/brain/tags.cjs forWrite), at the end of the tail.
+  if (!record && Array.isArray(options.tags) && options.tags.length) by.tags = options.tags;
   if (day) {
     if (!page.isDecision(summary) && !page.parseReview(summary) && !page.parseWho(summary)) {
       throw new BrainError('READ_ONLY', 'The day\'s log is written by a hook, not by hand.', 'Only a decision about no page in particular is logged there: add --decision. Anything else goes on the page it is about.');
@@ -376,7 +387,51 @@ function append(brain, ref, summary, options, record) {
 // summary starts with `decision:`, which is how a decision is found again. A decision may also say
 // who made the call (`who`: owner, accepted, overrode, agent), what is expected of it (`expect`) and when
 // to look again (`review`, a date); those travel in the line (page.cjs asDecision).
+// `tags` (a list, or "a,b") go at the end of the line's tail. Each must be a theme on the brain's list
+// or a page's name, unless `newTag` says none fits (core/brain/tags.cjs forWrite).
 function log(brain, ref, line, options = {}) {
+  requireSource(options.source, 'log');
+  const tagged = checkTags(brain, options);
+  const named = linkNames(brain, line, { ...options, self: ref });
+  // Only checked tags reach the line: none given, or tags switched off, is a line with none.
+  const written = logLine(brain, ref, named ? named.text : line, { ...options, tags: tagged ? tagged.tags : undefined });
+  return withNames(tagged ? require('./tags.cjs').withTags(brain, written, tagged) : written, named);
+}
+
+// The people and organizations a new line or fact names: the first mention of each becomes [[Name]]
+// (core/brain/names.cjs), and names with no page come back for the session to file. Off with
+// COGBY_NO_TAGS=1 (other names are part of that switch), as 0.4.0 wrote lines as given. Never fails a
+// write: with no index, or any trouble reading it, the line is written as given.
+function linkNames(brain, text, options) {
+  if (require('../lib/switches.cjs').off('COGBY_NO_TAGS', options.env) || options.link === false) return null;
+  try {
+    return require('./brain.cjs').withIndex(brain, (db) => require('./names.cjs').linkLine(db, text, { self: options.self, owner: (() => { try { return require('./dream.cjs').ownerNames(brain); } catch { return []; } })() }), { create: false, kick: false });
+  } catch { return null; }
+}
+
+function withNames(result, named) {
+  if (!named || result.status === 'duplicate') return result;
+  const out = { ...result };
+  if (named.linked.length) out.linked = named.linked;
+  if (named.unpaged.length) {
+    out.no_page = named.unpaged;
+    out.no_page_hint = 'These read as names with no home in the brain. A person, client or vendor gets its page now; a tool, system, process or topic that will come up again gets a home too, or becomes another name of the page it belongs to (the capture skill says where). The next mention then links to it.';
+  }
+  return out;
+}
+
+// The tags of a write, checked before anything is written; null when it has none. With
+// COGBY_NO_TAGS=1 a write takes no tags at all, as 0.4.0 did: nothing is checked, nothing goes on the
+// line, the list is not touched.
+function checkTags(brain, options) {
+  if (require('../lib/switches.cjs').off('COGBY_NO_TAGS', options.env)) return null;
+  const given = options.tags;
+  if (given == null || (Array.isArray(given) ? !given.length : !String(given).trim())) return null;
+  const tagged = require('./tags.cjs').forWrite(brain, given, { newTag: !!options.newTag });
+  return tagged.tags.length ? tagged : null;
+}
+
+function logLine(brain, ref, line, options = {}) {
   requireSource(options.source, 'log');
   const said = page.oneLine(line);
   const meta = { who: options.who ? String(options.who).toLowerCase() : '', expect: page.oneLine(options.expect), review: options.review || '' };
@@ -415,15 +470,19 @@ function log(brain, ref, line, options = {}) {
 // claim again with `replaces` then retires that row without writing the claim a second time.
 function remember(brain, ref, claim, options = {}) {
   const source = requireSource(options.source, 'remember');
-  const text = page.oneLine(claim);
+  const named = linkNames(brain, page.oneLine(claim), { ...options, self: ref });
+  const text = named ? named.text : page.oneLine(claim);
   if (!text) throw new BrainError('EMPTY', 'remember needs a claim.', 'cogby remember <page> "<one claim>" --source "<evidence>"');
   const kind = options.kind || 'fact';
   if (!page.KINDS.includes(kind)) throw new BrainError('BAD_KIND', `"${kind}" is not a kind of fact.`, `Use one of: ${page.KINDS.join(', ')}.`);
   for (const key of ['validFrom', 'validUntil']) {
     if (options[key] && !page.isDate(options[key])) throw new BrainError('BAD_DATE', `"${options[key]}" is not a date.`, 'Use YYYY-MM-DD.');
   }
+  // Tags go at the end of the row's `by` cell, as on a line (page.cjs).
+  const tagged = checkTags(brain, options);
   const by = writer(brain, options);
-  return writePage(brain, ref, (parsed) => {
+  if (tagged) by.tags = tagged.tags;
+  const written = writePage(brain, ref, (parsed) => {
     const facts = parsed.facts;
     const active = facts.filter(page.isActive);
     const wanted = normClaim(text);
@@ -453,6 +512,7 @@ function remember(brain, ref, claim, options = {}) {
       message: `remember(${parsed.slug}): ${text.slice(0, 72)}`,
     };
   }, { ...options, by });
+  return withNames(tagged ? require('./tags.cjs').withTags(brain, written, tagged) : written, named);
 }
 
 module.exports = { writePage, commitDayLogs, appendLine, appendRecord, log, remember, writer, recorder, inSession, sessionAgent, humanRefused, commitFile, withLock };

@@ -38,6 +38,27 @@ const obj = (properties, required = []) => ({ type: 'object', properties, requir
 // A to-do or a note added from a linked folder belongs to that folder's page, unless a project is
 // named ("none": no project).
 const projectIn = (brain, a, session) => (a.project === undefined ? require('./link.cjs').defaultProject(brain, session.cwd) : a.project === 'none' ? '' : a.project);
+// Tags on a line or a fact, from the brain's list (`cogby tags`); the list itself is changed by commands.
+// Kept to the fewest words: when to use `new_tag` is said by the session start and the skills.
+const TAGGING = { tags: { type: 'array', items: { type: 'string' }, description: 'From `cogby tags`' }, new_tag: { type: 'boolean' } };
+// What a memory-map part added to a tool is listed only while that part is on (`shape`, read at
+// tools/list): with its switch set, a tool is listed as 0.4.0 listed it, so with every switch set the
+// list is 0.4.0's (tests/equivalence.test.cjs). What a call does is held to the same by the code it calls.
+const { off } = require('../lib/switches.cjs');
+const LOG_FIELDS = {
+  slug: str('Page slug, e.g. projects/payroll'), line: str('What happened, one line'), source: str('The evidence: a call, a commit, a document, a session'),
+  date: str('YYYY-MM-DD, default today'), create: { type: 'boolean', description: 'Start the page if it does not exist' },
+  decision: { type: 'boolean', description: 'The line is a decision' }, author: str('Whose session, when known'),
+  who: { enum: require('./page.cjs').WHO, description: 'decision: who made the call' },
+  expect: str('decision: expected outcome'), review: str('decision: recheck date'),
+};
+const REMEMBER_FIELDS = {
+  slug: str('Page slug'), claim: str('One atomic claim'), source: str('The evidence it rests on'),
+  kind: { type: 'string', enum: require('./page.cjs').KINDS }, replaces: { type: 'integer', description: 'Row of the fact this replaces' },
+  valid_from: str('YYYY-MM-DD'), valid_until: str('YYYY-MM-DD'), create: { type: 'boolean' }, author: str('Whose session, when known'),
+};
+const SEARCH_FIELDS = { query: str('Names, words or a phrase'), source: str('One source. "log": session log by entry; name a card to list its entries'), limit: { type: 'integer', minimum: 1, maximum: 50 } };
+const tagged = (fields, required) => (env) => (off('COGBY_NO_TAGS', env) ? { inputSchema: obj(fields, required) } : {});
 
 const TOOLS = [
   {
@@ -68,7 +89,8 @@ const TOOLS = [
   },
   {
     name: 'context', title: 'Session context', readOnly: true,
-    description: 'The block a session starts with: the look-first rule, the latest evidence and open commitments. Call it when the session did not start with one.',
+    description: 'The block a session starts with: the look-first rule, the work in motion and open commitments. Call it when the session did not start with one.',
+    shape: (env) => (off('COGBY_NO_WORKING_MEMORY', env) ? { description: 'The block a session starts with: the look-first rule, the latest evidence and open commitments. Call it when the session did not start with one.' } : {}),
     inputSchema: obj({ repo: str('A folder other than the session\'s; when it is a linked place, its page comes first') }),
     run: (brain, a, session) => context(brain, { repo: a.repo, cwd: session.cwd }),
   },
@@ -97,35 +119,46 @@ const TOOLS = [
   },
   {
     name: 'search', title: 'Search the brain', readOnly: true,
-    description: 'Keyword search over the brain, before any other source. Each hit has `match` (exact-title, title, all-words, some-words; card in the log) and `file`: read the page there. `index_as_of`: when files were last read.',
-    inputSchema: obj({ query: str('Names, words or a phrase'), source: str('One source. "log": session log by entry; name a card to list its entries'), limit: { type: 'integer', minimum: 1, maximum: 50 } }, ['query']),
-    run: (brain, a) => search(brain, a.query, { source: a.source, limit: a.limit }),
+    description: 'Keyword search over the brain, before any other source. Each hit has `match` (exact-title, title, tag, all-words, some-words; card in the log) and `file`: read the page there. `index_as_of`: when files were last read.',
+    inputSchema: obj({ ...SEARCH_FIELDS, since: { type: 'string' }, tag: { type: 'string' }, sort: { enum: ['rank', 'date'] } }, ['query']),
+    // A `tag` match and the `tag` option come with richer search and tags both; `since` and `sort`
+    // with richer search.
+    shape: (env) => {
+      const rich = !off('COGBY_NO_RICH_SEARCH', env);
+      const tags = !off('COGBY_NO_TAGS', env);
+      if (rich && tags) return {};
+      return {
+        description: 'Keyword search over the brain, before any other source. Each hit has `match` (exact-title, title, all-words, some-words; card in the log) and `file`: read the page there. `index_as_of`: when files were last read.',
+        inputSchema: obj({ ...SEARCH_FIELDS, ...(rich ? { since: { type: 'string' }, sort: { enum: ['rank', 'date'] } } : {}) }, ['query']),
+      };
+    },
+    run: (brain, a) => search(brain, a.query, { source: a.source, limit: a.limit, since: a.since, tag: a.tag, sort: a.sort }),
+  },
+  {
+    // Part of the map: not listed, and refused, while the map is switched off (0.4.0 had no such tool).
+    name: 'around', title: 'Around a page', readOnly: true, hidden: (env) => off('COGBY_NO_MAP', env),
+    description: 'Walk the brain: around a page (neighbours and why, newest lines or those on a topic, files), a folder, a theme, or any name (where it is spoken of). Search is the extra tool.',
+    inputSchema: obj({ page: str('Page, folder, theme or name'), about: str('Topic words'), lines: { type: 'integer' }, near: { type: 'integer' } }, ['page']),
+    run: (brain, a, session) => require('./brain.cjs').withIndex(brain, (db) => require('./around.cjs').around(db, brain, a.page, { about: a.about, lines: a.lines, near: a.near, today: require('../lib/clock.cjs').now(session.env).toISOString().slice(0, 10) })),
   },
   {
     name: 'log', title: 'Log an event', readOnly: false,
     description: 'Append one dated line to a page\'s timeline: something that happened. Refused without `source`. Never edits the summary at the top.',
-    inputSchema: obj({
-      slug: str('Page slug, e.g. projects/acme'), line: str('What happened, one line'), source: str('The evidence: a call, a commit, a document, a session'),
-      date: str('YYYY-MM-DD, default today'), create: { type: 'boolean', description: 'Start the page if it does not exist' },
-      decision: { type: 'boolean', description: 'The line is a decision' }, author: str('Whose session, when known'),
-      who: { enum: require('./page.cjs').WHO, description: 'decision: who made the call' },
-      expect: str('decision: expected outcome'), review: str('decision: recheck date'),
-    }, ['slug', 'line', 'source']),
-    run: (brain, a, session = {}) => write.log(brain, a.slug, a.line, { source: a.source, date: a.date, create: a.create, decision: a.decision, who: a.who, expect: a.expect, review: a.review, author: a.author, actor: 'agent', agentName: session.agentName }),
+    inputSchema: obj({ ...LOG_FIELDS, ...TAGGING }, ['slug', 'line', 'source']),
+    shape: tagged(LOG_FIELDS, ['slug', 'line', 'source']),
+    run: (brain, a, session = {}) => write.log(brain, a.slug, a.line, { source: a.source, date: a.date, create: a.create, decision: a.decision, who: a.who, expect: a.expect, review: a.review, author: a.author, actor: 'agent', agentName: session.agentName, tags: a.tags, newTag: a.new_tag === true }),
   },
   {
     name: 'remember', title: 'Save a fact', readOnly: false,
     description: 'Save one sourced claim on a page. Refused without `source`. An older claim is superseded only when `replaces` names its row; none is deleted.',
-    inputSchema: obj({
-      slug: str('Page slug'), claim: str('One atomic claim'), source: str('The evidence it rests on'),
-      kind: { type: 'string', enum: require('./page.cjs').KINDS }, replaces: { type: 'integer', description: 'Row of the fact this replaces' },
-      valid_from: str('YYYY-MM-DD'), valid_until: str('YYYY-MM-DD'), create: { type: 'boolean' }, author: str('Whose session, when known'),
-    }, ['slug', 'claim', 'source']),
+    inputSchema: obj({ ...REMEMBER_FIELDS, ...TAGGING }, ['slug', 'claim', 'source']),
+    shape: tagged(REMEMBER_FIELDS, ['slug', 'claim', 'source']),
     // What to do about a claim that looks like this one is said in the result, where only the call
     // that meets it pays for the words.
     run: (brain, a, session = {}) => {
       const saved = write.remember(brain, a.slug, a.claim, {
         source: a.source, kind: a.kind, replaces: a.replaces, validFrom: a.valid_from, validUntil: a.valid_until, create: a.create, author: a.author, actor: 'agent', agentName: session.agentName,
+        tags: a.tags, newTag: a.new_tag === true,
       });
       return saved.similar_row ? { ...saved, note: `Fact #${saved.similar_row} looks like this one and is still active; nothing was superseded. If this claim replaces it, call again with the same claim and replaces: ${saved.similar_row}. If both are true, leave it.` } : saved;
     },
@@ -256,10 +289,15 @@ function handle(session, request, version) {
   }
   if (method === 'ping') return {};
   if (method === 'tools/list') {
-    return { tools: TOOLS.map((tool) => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: tool.inputSchema, annotations: { readOnlyHint: tool.readOnly } })) };
+    return {
+      tools: TOOLS.filter((tool) => !(tool.hidden && tool.hidden(session.env))).map((tool) => {
+        const listed = { ...tool, ...(tool.shape ? tool.shape(session.env) : {}) };
+        return { name: listed.name, title: listed.title, description: listed.description, inputSchema: listed.inputSchema, annotations: { readOnlyHint: listed.readOnly } };
+      }),
+    };
   }
   if (method === 'tools/call') {
-    const tool = TOOLS.find((entry) => entry.name === params.name);
+    const tool = TOOLS.find((entry) => entry.name === params.name && !(entry.hidden && entry.hidden(session.env)));
     let data;
     let failed = false;
     try {

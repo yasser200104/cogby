@@ -1,6 +1,6 @@
 ---
 name: look-back
-description: Look back over the day before and propose what would make the owner's work easier, for them to confirm. A built-in routine the owner turns on, run in the morning. Reads what the owner asked, cut from the day's log by `cogby dream`, and leaves at most three proposals as notifications: a routine for a need that returns on a rhythm, a skill for a task explained again and again, a rule for something the owner corrected, a topic worth understanding, or something said and never saved. Use on "look back at yesterday", "what could be a routine", "what could be a skill", "what should I learn from this week", "turn on the daily look-back", "run the look-back", "dream on my day", or /look-back, and when a scheduled run names it. It makes nothing on its own: every proposal waits for a yes. NOT for what needs the owner today (check-in), NOT for closing a session (wrap-up), NOT for adding or pausing routines (routines).
+description: Look back over the day before and propose what would make the owner's work easier, for them to confirm. A built-in routine the owner turns on, run in the morning. Reads what the owner asked, cut from the day's log by `cogby dream`, and leaves at most three proposals as notifications: a routine for a need that returns on a rhythm, a skill for a task explained again and again, a rule for something the owner corrected, a topic worth understanding, or something said and never saved. Use on "look back at yesterday", "what could be a routine", "what could be a skill", "what should I learn from this week", "turn on the daily look-back", "run the look-back", "dream on my day", or /look-back, and when a scheduled run names it. It files only the people and organizations the brain keeps naming with no page; every other proposal, a home for a tool, process or topic included, waits for a yes. NOT for what needs the owner today (check-in), NOT for closing a session (wrap-up), NOT for adding or pausing routines (routines).
 ---
 
 # Look-back: read the day before, propose, wait for a yes
@@ -32,6 +32,26 @@ worth understanding. It takes one short run a day."
 
 The same command did the tidy-up (files re-read, facts checked, stale pages named). Keep its
 counts for the result line in Step 5; report nothing else about it.
+
+## Step 1b: Give every recurring concept a home
+
+The brain keeps naming things with no home: people, clients, tools, processes, topics. Each needs
+one, or its mentions stay scattered. Under `quiet` too.
+
+1. Read `no_page` in the same output (names written again and again with no home, and where), and
+   the names in the asks.
+2. For each, `cogby around "<name>"`: the lines that speak of it. From those lines alone, sort it:
+   person, organization, tool or system, process, topic, another name for a page that exists, or
+   a plain word. A plain word, or not sure: leave it.
+3. **Filed now** (it adds a page and changes none): a person (`node core/ops/new.cjs person <slug>`)
+   or an organization (`organization <slug> --kind …`), then one `remember` saying who they are,
+   with the source "look-back <date>: <the pages or day the lines are in>". Never more than the
+   lines say. Five at most a run.
+4. **Proposed** (Step 4, one notification, `kind` `home`, the list grouped by kind): a tool,
+   process or topic, with the area it would live in or the theme it would be; another name for a
+   page that exists, since it changes that page. On a yes: the page or theme, or the name added to
+   the page's `aliases:`.
+5. Name what was filed in one line of the Step 5 result.
 
 ## Step 2: Find what comes back
 
@@ -100,7 +120,7 @@ On "Not now": `cogby notify answer <id> "Not now"`. It is not proposed again.
 
 ## Rules
 
-- It proposes; it never makes. No routine is scheduled, no skill saved and no rule written
+- It proposes; it never makes, except the pages of Step 1b. No routine is scheduled, no skill saved and no rule written
   without the owner's yes, whatever the proactive setting.
 - Evidence or nothing. A morning with no proposal is normal: say nothing about it.
 - Quote the owner's words as the evidence; never describe them as a pattern you "noticed".

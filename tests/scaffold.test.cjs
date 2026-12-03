@@ -104,7 +104,8 @@ test('`cogby map` prints every project, area, resource and archive entry with it
   assert.match(text, /Index as of \d{4}-\d\d-\d\d /);
   assert.equal(cogby(box, ['get', by('resources')['vendors.md'].page, ...base]).code, 0, 'an entry\'s page is one `cogby get` reads');
 
-  assert.equal(cogby(box, ['map', 'projects', ...base]).code, 2, 'it takes no argument');
+  // With words it is the map for an ask (map.test.cjs); with the map switched off it takes none, as in 0.4.0.
+  assert.equal(cogby(box, ['map', 'projects', ...base], { env: { COGBY_NO_MAP: '1' } }).code, 2, 'with the map off it takes no argument');
   assert.equal(has(box, '.cogby', 'context-index.md'), false, 'printing the map writes no file');
 });
 

@@ -8,13 +8,13 @@ const path = require('path');
 const brainLib = require('./brain.cjs');
 const { BrainError } = brainLib;
 
-const COMMANDS = new Set(['init', 'sync', 'search', 'get', 'log', 'remember', 'context', 'sources', 'serve', 'link', 'places', 'dream', 'index', 'view', 'map', 'notify', 'todo', 'note', 'wrapup', 'card', 'decisions', 'routines', 'project', 'proactive', 'unconfirmed', 'confirm', 'retract', 'meetings']);
+const COMMANDS = new Set(['init', 'sync', 'search', 'get', 'log', 'remember', 'context', 'sources', 'serve', 'link', 'places', 'dream', 'index', 'view', 'map', 'notify', 'todo', 'note', 'wrapup', 'card', 'decisions', 'routines', 'project', 'proactive', 'unconfirmed', 'confirm', 'retract', 'meetings', 'tags']);
 const VALUE_FLAGS = new Set(['--brain', '--source', '--date', '--kind', '--replaces', '--author', '--limit', '--id',
   '--valid-from', '--valid-until', '--expected-revision', '--title', '--repo', '--artifact',
-  '--body', '--context', '--priority', '--meetings', '--data', '--recommend', '--if-ignored', '--status', '--undo', '--reason', '--due', '--project', '--text', '--who', '--expect', '--review', '--since', '--outcome', '--note', '--run', '--rhythm', '--why', '--scheduled', '--result', '--where', '--instructions', '--page', '--role', '--about', '--name', '--runs', '--sessions', '--tasks', '--by', '--plan']);
+  '--body', '--context', '--priority', '--meetings', '--data', '--recommend', '--if-ignored', '--status', '--undo', '--reason', '--due', '--project', '--text', '--who', '--expect', '--review', '--since', '--outcome', '--note', '--run', '--rhythm', '--why', '--scheduled', '--result', '--where', '--instructions', '--page', '--role', '--about', '--name', '--runs', '--sessions', '--tasks', '--by', '--plan', '--tags', '--also', '--tag', '--sort']);
 // May be given more than once; collected in order.
 const MULTI_FLAGS = new Set(['--option']);
-const BOOL_FLAGS = new Set(['--json', '--no-sources', '--default', '--create', '--agent', '--human', '--no-default-search', '--no-plugin', '--mcp', '--all', '--html', '--md', '--quick', '--background', '--decision', '--if-any', '--confirmed-by-owner', '--none', '--help', '-h', '--version']);
+const BOOL_FLAGS = new Set(['--json', '--no-sources', '--default', '--create', '--agent', '--human', '--no-default-search', '--no-plugin', '--mcp', '--all', '--html', '--md', '--quick', '--background', '--decision', '--if-any', '--confirmed-by-owner', '--none', '--new-tag', '--help', '-h', '--version']);
 
 const HELP = `Brain commands:
   init [--brain PATH] [--default] [--private] [--no-plugin] [--no-sources]
@@ -46,6 +46,14 @@ const HELP = `Brain commands:
   map                                         What the brain holds: every project, area, resource and archive entry
                                               with its one line (the first sentence under its card's title).
                                               Reads the index as it is; there is no map file to keep up to date
+  map "<ask>"                                 The pages to read for one ask, as each message is given them: the
+                                              pages it names, their tags and links, each with the day it last
+                                              moved and its newest lines. Nothing when it names no page
+  around <page | folder | theme | name>       Walk the brain from any point. A page: what is in flight on it, the
+                                              pages next to it and why, its newest lines (--about "<words>": the
+                                              lines on a topic; --lines N, --near N), its files. A folder
+                                              (areas/people): what it holds. A theme: the pages that carry it.
+                                              Any other name: the pages whose lines speak of it
   card [<name> [--data FILE]]                 A small piece of interface for the chat, as HTML: with no name, the
                                               cards there are (FILE: the card's data, as JSON)
   wrapup auto | review | off | status         What happens when a session closes: commit and push the brain on its
@@ -53,10 +61,17 @@ const HELP = `Brain commands:
                                               the default). It starts a background Claude, so it is yours to turn on
   search "<words>" [--source ID] [--limit N]  Keyword search over passages and titles, one ranked list
                                               (--source log: the day's log, one result an entry; name a
-                                              card to list the entries about it, newest first)
+                                              card to list the entries about it, newest first). A name or
+                                              a theme comes before plain words; each hit says when its page
+                                              last moved, whether its summary lags, its tags, linked pages
+                                              and its newest lines
+         [--since YYYY-MM-DD] [--tag T] [--sort rank|date]
+                                              Only what moved since that day; only pages carrying tag T;
+                                              newest first
   get <slug>                                  Print a page with its revision
   log <slug> "<line>" --source "<evidence>"   Append a timeline line (--date YYYY-MM-DD, --create; --decision marks
-                                              it as a decision: the line starts with "decision:")
+                                              it as a decision: the line starts with "decision:"; --tags a,b tags it
+                                              from the brain's list, --new-tag when none fits)
   log <slug> "<what and why>" --decision --who owner|accepted|overrode|agent [--expect "…"] [--review YYYY-MM-DD]
                                               A decision, with who made the call: you on your own, you accepting
                                               Claude's suggestion, you overriding it, or an agent alone on something
@@ -126,7 +141,17 @@ const HELP = `Brain commands:
                                               reads it from stdin) and one line linking to it on every page in pages,
                                               dated the meeting's day. Written once: the same meeting again writes nothing
   remember <slug> "<claim>" --source "<evidence>"
-                                              Save a fact: inserted, duplicate, or superseded with --replaces N (--kind, --create)
+                                              Save a fact: inserted, duplicate, or superseded with --replaces N (--kind, --create,
+                                              --tags a,b [--new-tag])
+  tags                                        The themes on the brain's tag list (.cogby/tags.md) with how often each is
+                                              used, the page names used as tags, and tags in use on no list. A person,
+                                              an organization, a project or an area is a tag by its page's name
+  tags add <name> "<what it means>" [--also "<other spelling>, …"]
+  tags merge <old> <kept> | rename <old> <new>
+                                              Change the list. The old name stays as an other spelling: no page is rewritten
+  tags suggest                                Proposals: a theme for pages one chat worked on together, other names for
+                                              pages as the brain already calls them. Writes nothing
+  tags check                                  Near-duplicate tags, tags used once, tags in use on no list
   context [--repo PATH]                       The block a session starts with; in a linked place, its page first
   link <folder> <card> [--role ROLE] [--about "<one line>"] [--name NAME]
                                               Make a folder a place of a project or area card: the folder first, then
@@ -216,10 +241,16 @@ const NOT_HUMAN = 'cogby: --human (or COGBY_ACTOR=human) is not honoured inside 
 const usage = (message) => new BrainError('USAGE', message, 'Run `cogby help` for the commands.');
 const camel = (flag) => flag.slice(2).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
 
-function parse(argv) {
+// The options a memory-map part added, refused as 0.4.0 refused them while that part is switched off
+// (core/lib/switches.cjs), so with every switch set the commands are 0.4.0's.
+const PART_FLAGS = { '--tags': 'COGBY_NO_TAGS', '--new-tag': 'COGBY_NO_TAGS', '--also': 'COGBY_NO_TAGS', '--tag': 'COGBY_NO_RICH_SEARCH', '--sort': 'COGBY_NO_RICH_SEARCH' };
+const partOff = (name, env) => require('../lib/switches.cjs').off(name, env);
+
+function parse(argv, env = process.env) {
   const out = { command: null, args: [], flags: {} };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
+    if (PART_FLAGS[arg] && partOff(PART_FLAGS[arg], env)) throw usage(`Unknown option: ${arg}`);
     if (BOOL_FLAGS.has(arg)) { out.flags[arg === '-h' ? 'help' : camel(arg)] = true; continue; }
     if (MULTI_FLAGS.has(arg)) {
       if (argv[i + 1] === undefined) throw usage(`${arg} needs a value.`);
@@ -344,6 +375,13 @@ async function guideSources(brain, io = {}) {
 const commitLine = (commit) => (commit.committed ? `commit ${commit.sha}` : `not committed: ${commit.why}`);
 // A write to a store (a to-do, a note, a notification) says on a second line how it was saved.
 const saved = (result) => (result.commit ? `\n  ${commitLine(result.commit)}` : '');
+// What a write's tags came to: an other spelling read as its theme, a new tag put on the list.
+const tagNotes = (result) => [
+  ...Object.entries(result.tags_spelled || {}).map(([given, theme]) => `\n  ${given} is an other spelling of ${theme}: tagged ${theme}.`),
+  ...(result.linked && result.linked.length ? [`\n  Linked: ${result.linked.join(', ')}.`] : []),
+  ...(result.no_page && result.no_page.length ? [`\n  No home yet: ${result.no_page.join(', ')}. A person, client, vendor, tool, process or topic among them that will come up again gets one now (the capture skill says where), so the next mention links to it.`] : []),
+  ...(result.new_tags && result.new_tags.length ? [`\n  New tag${result.new_tags.length === 1 ? '' : 's'} ${result.new_tags.join(', ')}, added to the list with no meaning yet${result.tags_list ? ` (${commitLine(result.tags_list.commit)})` : ''}. Say so to the owner; \`cogby tags add ${result.new_tags[0]} "<what it means>"\` gives it one.`] : []),
+].join('');
 
 function human(command, result) {
   if (command === 'init') {
@@ -386,7 +424,14 @@ function human(command, result) {
     if (!result.results.length) return `No match for "${result.query}" in: ${result.searched.join(', ') || 'no source'}.\n${asOf}`;
     return [...result.results.map((hit, index) => {
       const where = hit.source === 'brain' ? hit.slug : `${hit.source}:${hit.slug}`;
-      return `${index + 1}. [${hit.match}] ${where} — ${hit.title}${hit.heading && hit.heading !== hit.title ? ` › ${hit.heading}` : ''} (${hit.part})\n   ${hit.snippet}`;
+      const head = `${index + 1}. [${hit.match}${hit.tag ? ` ${hit.tag}` : ''}] ${where} — ${hit.title}${hit.alias ? ` (also called "${hit.alias}")` : ''}${hit.heading && hit.heading !== hit.title ? ` › ${hit.heading}` : ''} (${hit.part})`;
+      // A richer hit (search.cjs): when the page moved, how far its summary lags, its themes and
+      // the pages that go with it, then its newest lines, unless they are the snippet already.
+      const about = [hit.changed ? `changed ${hit.changed}` : '', hit.behind ? `summary ${hit.behind} days behind` : '',
+        hit.tags ? `tags ${hit.tags.join(', ')}` : '', hit.linked ? `linked ${hit.linked.join(', ')}` : ''].filter(Boolean).join(' · ');
+      const lines = (hit.lines || []).map((line) => `${line.date} | ${line.text}`);
+      const snippetIsLines = lines.length && hit.snippet === lines.join(' … ');
+      return [head, ...(snippetIsLines ? [] : [`   ${hit.snippet}`]), ...(about ? [`   ${about}`] : []), ...lines.map((line) => `   ${line}`)].join('\n');
     }), asOf].join('\n');
   }
   if (command === 'get') {
@@ -395,7 +440,7 @@ function human(command, result) {
   }
   if (command === 'log') {
     if (result.status === 'duplicate') return `Already on ${result.slug}; nothing written.`;
-    return `Logged on ${result.slug}${result.created ? ' (new page)' : ''}: ${result.source === 'log' ? '' : `revision ${result.revision}, `}${commitLine(result.commit)}\n${result.line}`;
+    return `Logged on ${result.slug}${result.created ? ' (new page)' : ''}: ${result.source === 'log' ? '' : `revision ${result.revision}, `}${commitLine(result.commit)}\n${result.line}${tagNotes(result)}`;
   }
   if (command === 'decisions') {
     if (result.decision) {
@@ -459,8 +504,9 @@ function human(command, result) {
     if (result.status === 'duplicate') return `duplicate: ${result.slug} already holds this as fact #${result.row}; nothing written.`;
     const replaced = result.status === 'superseded' ? `, replacing #${result.superseded_row}` : '';
     const similar = result.similar_row ? `\nLooks like fact #${result.similar_row} ("${result.similar_claim}"), which is still active. If this one replaces it, run the same command again with --replaces ${result.similar_row}; if both are true, do nothing.` : '';
-    return `${result.status}: fact #${result.row} on ${result.slug}${replaced}${result.created ? ' (new page)' : ''}: revision ${result.revision}, ${commitLine(result.commit)}${similar}`;
+    return `${result.status}: fact #${result.row} on ${result.slug}${replaced}${result.created ? ' (new page)' : ''}: revision ${result.revision}, ${commitLine(result.commit)}${similar}${tagNotes(result)}`;
   }
+  if (command === 'tags') return require('./tags.cjs').text(result);
   if (command === 'context') return result.text;
   if (command === 'card') return result.html !== undefined ? result.html.trimEnd() : result.cards.map((card) => `${card.name}\n  ${card.about}`).join('\n');
   if (command === 'wrapup') {
@@ -494,7 +540,11 @@ function human(command, result) {
     for (const source of result.sources) lines.push(`  ${source.id}: ${source.files} files, ${source.mode === 'write' ? 'writable' : 'read-only'}${source.missing ? ', MISSING' : ''}  ${source.path}`);
     return lines.join('\n');
   }
-  if (command === 'map') return require('./map.cjs').mapText(result);
+  if (command === 'around') return require('./around.cjs').text(result);
+  if (command === 'map') {
+    if (result.ask !== undefined) return result.silent ? `No map for "${result.ask}": ${result.why}.` : result.text;
+    return require('./map.cjs').mapText(result);
+  }
   if (command === 'meetings') return result.links ? require('./meetings.cjs').addText(result) : require('./meetings.cjs').listText(result);
   // A list that is empty because its store could not be read says so, in place of "nothing there".
   const unreadable = (what) => `The ${what} store cannot be read, so nothing is shown: ${result.unreadable.file} (${result.unreadable.why}). Nothing will be written to it until it is repaired or moved aside.`;
@@ -563,6 +613,14 @@ function human(command, result) {
     }
     lines.push('', result.stale.length ? `No new evidence in 14 days (${result.stale.length}):` : 'No page is stale.');
     for (const entry of result.stale) lines.push(`  ${entry.slug}: ${entry.newest ? `last evidence ${entry.newest}, ${entry.days} days ago` : 'no dated evidence yet'}`);
+    if (result.behind && result.behind.length) {
+      lines.push('', `Summary behind its lines by more than 14 days (${result.behind.length}): the top of the page may need a look.`);
+      for (const entry of result.behind) lines.push(`  ${entry.slug}: reviewed ${entry.reviewed}, newest line ${entry.newest} (${entry.days} days)`);
+    }
+    if (result.no_page && result.no_page.length) {
+      lines.push('', `Names written again and again with no home (${result.no_page.length}): the look-back sorts them by kind and files them.`);
+      for (const entry of result.no_page) lines.push(`  ${entry.name}: ${entry.lines} line${entry.lines === 1 ? '' : 's'}, in ${entry.pages.join(', ')}`);
+    }
     if (result.rewrite.candidates.length) lines.push('', `New evidence since the last pass, so the summary at the top may need a look: ${result.rewrite.candidates.join(', ')}.`);
     for (const day of result.days || []) {
       lines.push('', `${day.date}: ${day.entries} turn${day.entries === 1 ? '' : 's'} in the log, ${day.asked} asked by you${day.asked > day.asks.length ? ` (the first ${day.asks.length} shown)` : ''}`);
@@ -675,6 +733,7 @@ function notifyCommand(brain, args, flags, env) {
 
 // The Notion mirror: a copy of the brain under one Notion page, off until the owner turns it on (core/brain/mirror.cjs).
 // Its command and flags are named here, apart from the lists at the top that every other command shares.
+COMMANDS.add('around'); for (const flag of ['--about', '--lines', '--near']) VALUE_FLAGS.add(flag);
 COMMANDS.add('mirror'); VALUE_FLAGS.add('--parent'); for (const flag of ['--dry-run', '--if-on']) BOOL_FLAGS.add(flag);
 function mirrorCommand(brain, args, flags, env, cwd) {
   const mirror = require('./mirror.cjs');
@@ -747,7 +806,7 @@ function run(parsed, io) {
   }
   if (command === 'search') {
     if (!args.length) throw usage('search needs words: cogby search "<words>"');
-    return require('./search.cjs').search(where(), args.join(' '), { source: flags.source, limit: flags.limit });
+    return require('./search.cjs').search(where(), args.join(' '), { source: flags.source, limit: flags.limit, since: flags.since, tag: flags.tag, sort: flags.sort, env });
   }
   if (command === 'get') {
     if (args.length !== 1) throw usage('get takes one page: cogby get <slug>');
@@ -755,7 +814,22 @@ function run(parsed, io) {
   }
   if (command === 'log') {
     if (args.length !== 2) throw usage('cogby log <slug> "<line>" --source "<evidence>"');
-    return require('./write.cjs').log(where(), args[0], args[1], { ...writeOptions, date: flags.date, decision: !!flags.decision, who: flags.who, expect: flags.expect, review: flags.review });
+    return require('./write.cjs').log(where(), args[0], args[1], { ...writeOptions, date: flags.date, decision: !!flags.decision, who: flags.who, expect: flags.expect, review: flags.review, tags: flags.tags, newTag: !!flags.newTag });
+  }
+  // With tags switched off there is no `cogby tags`, as in 0.4.0.
+  if (command === 'tags' && partOff('COGBY_NO_TAGS', env)) throw usage(`Unknown command: ${command}`);
+  if (command === 'tags') {
+    const tags = require('./tags.cjs');
+    const action = args[0] || 'list';
+    const shape = 'cogby tags [list] | add <name> "<what it means>" [--also "<spelling>, …"] | merge <old> <kept> | rename <old> <new> | suggest | check';
+    const takes = (n) => { if (args.length !== n + 1) throw usage(shape); };
+    if (action === 'list') { if (args.length > 1) throw usage(shape); return tags.list(where()); }
+    if (action === 'add') { takes(2); return tags.add(where(), args[1], args[2], { also: flags.also }); }
+    if (action === 'merge') { takes(2); return tags.merge(where(), args[1], args[2]); }
+    if (action === 'rename') { takes(2); return tags.rename(where(), args[1], args[2]); }
+    if (action === 'suggest') { takes(0); return tags.suggest(where()); }
+    if (action === 'check') { takes(0); return tags.check(where()); }
+    throw usage(`tags ${action}: use list, add, merge, rename, suggest or check.`);
   }
   if (command === 'decisions') {
     const decisions = require('./decisions.cjs');
@@ -792,7 +866,7 @@ function run(parsed, io) {
   if (command === 'remember') {
     if (args.length !== 2) throw usage('cogby remember <slug> "<claim>" --source "<evidence>"');
     return require('./write.cjs').remember(where(), args[0], args[1], {
-      ...writeOptions, kind: flags.kind, replaces: flags.replaces, validFrom: flags.validFrom, validUntil: flags.validUntil,
+      ...writeOptions, kind: flags.kind, replaces: flags.replaces, validFrom: flags.validFrom, validUntil: flags.validUntil, tags: flags.tags, newTag: !!flags.newTag,
     });
   }
   if (command === 'context') return require('./context.cjs').context(where(), { repo: flags.repo, cwd });
@@ -845,8 +919,23 @@ function run(parsed, io) {
     }
     return flags.artifact !== undefined ? require('./view.cjs').setArtifact(where(), flags.artifact, flags.project) : require('./view.cjs').view(where());
   }
+  if (command === 'around') {
+    // Part of the map: with it switched off there is no such command, as in 0.4.0.
+    if (partOff('COGBY_NO_MAP', env)) throw usage(`Unknown command: ${command}`);
+    if (args.length !== 1) throw usage('cogby around <page | folder | theme | name> [--about "<words>"] [--lines N] [--near N]');
+    const brain = where();
+    const today = require('../lib/clock.cjs').now(env).toISOString().slice(0, 10);
+    return brainLib.withIndex(brain, (db, stats) => ({ ...require('./around.cjs').around(db, brain, args[0], { about: flags.about, lines: flags.lines, near: flags.near, today }), index_as_of: stats.synced_at || null }));
+  }
   if (command === 'map') {
-    if (args.length) throw usage('cogby map [--json]');
+    // With words: the map for that ask, as the per-message hook would put it in front of an agent.
+    // With the map switched off, refused as 0.4.0 refused it.
+    if (args.length && partOff('COGBY_NO_MAP', env)) throw usage('cogby map [--json]');
+    if (args.length) {
+      const brain = where();
+      const ask = args.join(' ');
+      return brainLib.withIndex(brain, (db, stats) => ({ ask, ...require('./map-for.cjs').mapFor(db, ask, { brain, env }), index: stats.index, index_as_of: stats.synced_at || null }));
+    }
     return require('./map.cjs').map(where());
   }
   if (command === 'meetings') {
@@ -934,7 +1023,7 @@ async function main(argv, io = {}) {
   const stderr = io.stderr || process.stderr;
   const json = argv.includes('--json');
   try {
-    const parsed = parse(argv);
+    const parsed = parse(argv, io.env || process.env);
     if (parsed.flags.version) { stdout.write(`cogby ${io.version || 'unknown'}\n`); return 0; }
     if (parsed.flags.help || !parsed.command || parsed.command === 'help') { stdout.write(`${HELP}\n`); return 0; }
     const result = await run(parsed, io);

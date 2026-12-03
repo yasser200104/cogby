@@ -14,7 +14,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { BrainError, open, transaction, indexEnabled, removeIndex, ensureIgnored, syncedAt, stampSynced } = require('./db.cjs');
+const { BrainError, open, transaction, indexEnabled, removeIndex, ensureIgnored, syncedAt, stampSynced, staleNames } = require('./db.cjs');
 const page = require('./page.cjs');
 
 const MARKER = ['.cogby', 'brain.json'];
@@ -247,9 +247,41 @@ function walk(source) {
 function deletePage(db, pageId) {
   db.prepare('DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE page_id = ?)').run(pageId);
   for (const table of ['chunks', 'timeline_entries', 'facts']) db.prepare(`DELETE FROM ${table} WHERE page_id = ?`).run(pageId);
+  dropNames(db, pageId);
   db.prepare('DELETE FROM links WHERE from_page = ?').run(pageId);
   db.prepare('UPDATE links SET to_page = NULL WHERE to_page = ?').run(pageId);
+  try { db.prepare('DELETE FROM related WHERE from_page = ? OR to_page = ?').run(pageId, pageId); } catch { /* no table yet */ }
   db.prepare('DELETE FROM pages WHERE id = ?').run(pageId);
+}
+
+// A page's tags and other names (db.cjs NAMES), replaced with its other rows. A retracted line and a
+// fact out of use carry none: nothing else read from the index counts them either.
+function dropNames(db, pageId) {
+  db.prepare('DELETE FROM names_from WHERE page_id = ?').run(pageId);
+  db.prepare('DELETE FROM aliases_fts WHERE rowid IN (SELECT id FROM aliases WHERE page_id = ?)').run(pageId);
+  db.prepare('DELETE FROM aliases WHERE page_id = ?').run(pageId);
+  db.prepare('DELETE FROM tags WHERE page_id = ?').run(pageId);
+}
+
+function indexNames(db, pageId, parsed, hash) {
+  const { lineId } = require('./confirm.cjs');
+  const addTag = db.prepare('INSERT INTO tags (page_id, tag, kind, ref, date) VALUES (?, ?, ?, ?, ?)');
+  for (const tag of parsed.tags) addTag.run(pageId, tag, 'page', '', null);
+  for (const line of parsed.timeline) {
+    if (line.retracted || !line.tags || !line.tags.length) continue;
+    const ref = lineId(line);
+    for (const tag of line.tags) addTag.run(pageId, tag, 'line', ref, line.date);
+  }
+  for (const fact of parsed.facts) {
+    if (!page.isActive(fact) || !fact.tags || !fact.tags.length) continue;
+    const day = page.isDate(fact.recorded || '') ? fact.recorded : page.isDate(fact.valid_from || '') ? fact.valid_from : null;
+    for (const tag of fact.tags) addTag.run(pageId, tag, 'fact', `#${fact.row}`, day);
+  }
+  const addAlias = db.prepare('INSERT INTO aliases (page_id, alias, norm) VALUES (?, ?, ?)');
+  const addWords = db.prepare('INSERT INTO aliases_fts (rowid, alias) VALUES (?, ?)');
+  for (const alias of parsed.aliases) addWords.run(Number(addAlias.run(pageId, alias, page.nameKey(alias)).lastInsertRowid), alias);
+  // Which content they were read from, so a page an older Cogby read again is seen (db.cjs staleNames).
+  db.prepare('INSERT OR REPLACE INTO names_from (page_id, content_hash) VALUES (?, ?)').run(pageId, hash);
 }
 
 // One file's rows, replaced whole. Returns the page id.
@@ -263,6 +295,7 @@ function indexFile(db, source, file, text, hash) {
     pageId = existing.id;
     db.prepare('DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE page_id = ?)').run(pageId);
     for (const table of ['chunks', 'timeline_entries', 'facts']) db.prepare(`DELETE FROM ${table} WHERE page_id = ?`).run(pageId);
+    dropNames(db, pageId);
     db.prepare('DELETE FROM links WHERE from_page = ?').run(pageId);
     db.prepare('UPDATE pages SET path = ?, type = ?, title = ?, truth = ?, frontmatter = ?, content_hash = ?, size = ?, mtime_ms = ?, revision = ?, updated_at = ? WHERE id = ?')
       .run(...values, pageId);
@@ -291,11 +324,15 @@ function indexFile(db, source, file, text, hash) {
   }
   const addLink = db.prepare('INSERT INTO links (from_page, to_page, target, type, found_in) VALUES (?, NULL, ?, ?, ?)');
   for (const link of parsed.links) addLink.run(pageId, link.target, link.type, link.found_in);
+  indexNames(db, pageId, parsed, hash);
   return pageId;
 }
 
 // A name to a page row: `source:slug`, an exact slug, a folder's card, a unique last segment, a
-// unique title. The brain's own pages win over a registered folder's.
+// unique title, a unique other name (`aliases:`). The brain's own pages win over a registered
+// folder's. The other names are left out with COGBY_NO_TAGS=1, and by `aliases: false`: a written
+// link is resolved as 0.4.0 resolved it, so the links an index holds do not depend on the switch
+// that was set when it was synced.
 function lookup(db, ref, options = {}) {
   let name = String(ref || '').trim().replace(/\\/g, '/').replace(/\.md$/i, '').replace(/^\/+|\/+$/g, '');
   if (!name) return null;
@@ -313,7 +350,22 @@ function lookup(db, ref, options = {}) {
     .all(`%/${like}`, `%/${like}/card`, ...args);
   if (tail.length === 1) return tail[0];
   const titled = db.prepare(`SELECT * FROM pages WHERE title = ? COLLATE NOCASE ${scope} ${order} LIMIT 2`).all(name, ...args);
-  return titled.length === 1 ? titled[0] : null;
+  if (titled.length === 1) return titled[0];
+  if (titled.length || options.aliases === false || require('../lib/switches.cjs').off('COGBY_NO_TAGS', options.env)) return null;
+  const key = page.nameKey(name);
+  if (!key) return null;
+  // A name written as words finds the page whose file name is those words ("Bluefin Tours" is
+  // bluefin-tours), when only one does.
+  if (/\s/.test(key)) {
+    const hyphen = key.replace(/ /g, '-');
+    const worded = db.prepare(`SELECT * FROM pages WHERE (slug LIKE ? ESCAPE '\\' OR slug LIKE ? ESCAPE '\\') ${scope} ${order} LIMIT 2`).all(`%/${hyphen}`, `%/${hyphen}/card`, ...args);
+    if (worded.length === 1) return worded[0];
+  }
+  try {
+    const named = db.prepare(`SELECT DISTINCT p.* FROM aliases a JOIN pages p ON p.id = a.page_id WHERE a.norm = ? ${only ? 'AND p.source_id = ?' : ''}
+      ORDER BY (p.source_id = 'brain') DESC, p.source_id, p.slug LIMIT 2`).all(key, ...args);
+    return named.length === 1 ? named[0] : null;
+  } catch { return null; } // an index with no alias table yet: as 0.4.0
 }
 
 function nearest(db, ref) {
@@ -329,12 +381,12 @@ function nearest(db, ref) {
 // active name finds nothing, the archived one is tried. Only for links: a write to `projects/acme`
 // never lands in the archive.
 const ARCHIVED_RE = /^(?:projects|areas)\/(.+)$/i;
-const archived = (db, target) => { const m = ARCHIVED_RE.exec(String(target || '').trim()); return m ? lookup(db, `archive/${m[1]}`, { source: 'brain' }) : null; };
+const archived = (db, target) => { const m = ARCHIVED_RE.exec(String(target || '').trim()); return m ? lookup(db, `archive/${m[1]}`, { source: 'brain', aliases: false }) : null; };
 
 function resolveLinks(db) {
   const set = db.prepare('UPDATE links SET to_page = ? WHERE rowid = ?');
   for (const link of db.prepare('SELECT rowid AS id, target FROM links').all()) {
-    const target = lookup(db, link.target) || archived(db, link.target);
+    const target = lookup(db, link.target, { aliases: false }) || archived(db, link.target);
     set.run(target ? target.id : null, link.id);
   }
 }
@@ -385,6 +437,8 @@ function syncInto(db, brain, fresh, options = {}) {
     for (const row of db.prepare('SELECT id, source_id FROM pages').all()) {
       if (!known.has(row.source_id)) { deletePage(db, row.id); stats.removed++; }
     }
+    // Tag and alias rows an older Cogby left behind: what it read again is read again here (db.cjs).
+    staleNames(db);
     for (const source of sources) {
       if (!wanted(source, options)) continue;
       const row = { id: source.id, scanned: 0, changed: 0, removed: 0 };
@@ -415,7 +469,17 @@ function syncInto(db, brain, fresh, options = {}) {
       if (!options.quick || row.changed || row.removed || !read.get(source.id)) stamp.run(now, source.id);
       stats.scanned += row.scanned; stats.changed += row.changed; stats.removed += row.removed;
     }
-    if (stats.changed || stats.removed || fresh) resolveLinks(db);
+    if (stats.changed || stats.removed || fresh) {
+      resolveLinks(db);
+      // The pages each page names (core/brain/names.cjs): kept in the index, never in a file.
+      try { require('./names.cjs').namedLinks(db); } catch { /* an index with no alias table: as 0.4.0 */ }
+    }
+    // Which pages go together (related.cjs): rebuilt when a page of the brain changed, when a write
+    // marked it out of date, or when the list of themes changed. A pass over the day log alone
+    // leaves it.
+    const brainRow = stats.sources.find((row) => row.id === 'brain');
+    const related = require('./related.cjs');
+    if ((brainRow && (brainRow.changed || brainRow.removed)) || fresh || (wanted({ id: 'brain', in_default_search: true }, options) && related.isStale(db, brain))) related.rebuild(db, brain);
     // A pass over every source is what "the index as of" means; a pass over one source is not.
     if (!options.source) stampSynced(db, now);
     stats.synced_at = options.source ? syncedAt(db) : now;
@@ -539,7 +603,7 @@ function getPage(brain, ref, options = {}) {
       path: file, updated_at: row.updated_at,
       facts: count('SELECT COUNT(*) AS n FROM facts WHERE page_id = ? AND superseded_by IS NULL AND expired_at IS NULL AND retracted_at IS NULL'),
       timeline: count('SELECT COUNT(*) AS n FROM timeline_entries WHERE page_id = ? AND retracted = 0'),
-      links_in: count('SELECT COUNT(*) AS n FROM links WHERE to_page = ?'),
+      links_in: count("SELECT COUNT(*) AS n FROM links WHERE to_page = ? AND type != 'named'"),
       content,
     };
   }, { source });

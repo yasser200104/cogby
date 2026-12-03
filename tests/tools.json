@@ -2,7 +2,7 @@
   "init",
   "context",
   "place",
-  "search",
+  "search", "around",
   "log",
   "remember",
   "confirm",

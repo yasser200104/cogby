@@ -2,7 +2,7 @@
 
 // One flag per mechanism, each read by the one hook it names (FL-1, review B6/B9/B10).
 //
-//   BRAIN_NO_POINTERS=1  prompt-pointers adds no "Named in that ask" line
+//   BRAIN_NO_POINTERS=1  prompt-pointers adds no map (COGBY_NO_MAP=1 is the same switch)
 //   BRAIN_NO_CAPTURE=1   capture-log journals nothing to context/self/log/
 //   BRAIN_NO_WRAPUP=1    session-wrapup spawns no wrap-up agent
 //   BRAIN_NO_INDUCT=1    the session opens no goal: wrap-up does not induce it, and the

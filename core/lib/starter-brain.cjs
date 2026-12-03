@@ -225,7 +225,10 @@ function createBrain(target, options = {}) {
   if (!io.existsSync(brain)) io.mkdirSync(brain);
   // First into the folder, before the copy can fail half-way.
   io.writeFileSync(path.join(brain, INCOMPLETE), `${JSON.stringify({ startedAt: new Date().toISOString(), pid: process.pid })}\n`);
-  io.cpSync(starterDir(engine), brain, { recursive: true, errorOnExist: true, force: false });
+  // The folder exists by now (the marker above is in it), and newer Node refuses with errorOnExist
+  // whenever the destination folder itself exists. `force: false` alone still never overwrites a file,
+  // and the caller has already refused a folder that holds anything.
+  io.cpSync(starterDir(engine), brain, { recursive: true, force: false });
   for (const rel of EXTRA_DIRS) io.mkdirSync(path.join(brain, ...rel), { recursive: true });
   // cli/scripts/scan-package.cjs refuses any file named .mcp.json, so the starter cannot ship it,
   // and it has to exist anyway: a sandboxed run could otherwise create it (§4.10, starter-brain.test).

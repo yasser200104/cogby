@@ -48,6 +48,20 @@
 // `a-z 0-9 . _ -`, at most 40 characters (agentName). A line with `agent` alone, as every line was
 // before the name existed, reads as it always did: the actor is `agent` either way.
 //
+// A line and a fact may carry tags, as the last part of the same tail, each with a `#`:
+//   - **2026-11-18** | session 5a1b2c3d — Pilot crew picked [yasser · agent claude-code · unconfirmed · #rollout #field-kit]
+// Why there, and in that form:
+//   - the words of the line are untouched, so its id (confirm.cjs lineId, decisions.cjs decisionId),
+//     a decision's trailing group and the duplicate check read exactly as before;
+//   - a reader that does not know tags (Cogby 0.4.0) splits the tail at `·`, finds the author, the
+//     actor and the state by what they are, and passes over a part it does not know: the line and
+//     the fact read as they did. It drops the tags only when it rewrites the tail itself (a confirm
+//     or a retract of that line, any `remember` on that page for its facts);
+//   - `#name` is how a tag is written in most notes apps, so a person reading the file sees tags.
+// A page's own tags are `tags:` in its frontmatter, and its other names `aliases:` (both lists,
+// read by core/lib/frontmatter.cjs readList). A tag is lowercase letters, digits and hyphens, with a
+// letter among them, at most 40 characters (tagName).
+//
 // A fact has two days. `valid_from` is the day it became true, which the writer may set to any day.
 // `recorded` is the day it was written down, set by `remember` and never by the caller: it is what
 // says the page heard something new (dream.cjs, staleness). A table written before the column existed
@@ -60,6 +74,8 @@
 // Pure: strings in, objects and strings out. No fs, no database. The frontmatter is read for the
 // index and edited one field at a time, never re-serialized, so a field this file does not
 // understand (a nested `authority:` block) survives a write byte for byte.
+
+const { readList } = require('../lib/frontmatter.cjs');
 
 const MARKER = '<!-- timeline -->';
 const FACT_COLUMNS = ['#', 'claim', 'kind', 'valid_from', 'valid_until', 'recorded', 'source', 'by', 'status'];
@@ -160,11 +176,42 @@ const AGENT_NAME_MAX = 40;
 const agentName = (value) => String(value == null ? '' : value).toLowerCase().trim().replace(/\s+/g, '-').replace(/[^a-z0-9._-]/g, '').slice(0, AGENT_NAME_MAX);
 const NAMED_AGENT_RE = /^agent\s+([a-z0-9._-]{1,40})$/;
 
+// ---- tags and other names ---------------------------------------------------------------------
+
+// "Field Kit", "#field_kit" and "field-kit" are one tag: field-kit (core/lib/theme-list.cjs).
+const { tagName, isTag, tagList } = require('../lib/theme-list.cjs');
+// The part of a tail that holds tags: one or more `#name`, nothing else.
+const TAGS_PART_RE = /^#[\p{L}\p{N}][\p{L}\p{N}_-]*(?:\s+#[\p{L}\p{N}][\p{L}\p{N}_-]*)*$/u;
+const renderTags = (tags) => tagList(tags).map((tag) => `#${tag}`).join(' ');
+
+// How a name is compared: lowercase, anything that is not a letter or a digit a space. The same
+// reading as search.cjs gives a query, so an alias found by `lookup` is the one search matches.
+const nameKey = (text) => String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const ALIAS_MAX = 80;
+
+// A page's own tags and other names, from its frontmatter text.
+function namesOf(fmRaw) {
+  const aliases = [];
+  const seen = new Set();
+  for (const alias of readList(fmRaw, 'aliases').map((value) => oneLine(value).slice(0, ALIAS_MAX).trim())) {
+    if (!nameKey(alias) || seen.has(nameKey(alias))) continue;
+    seen.add(nameKey(alias));
+    aliases.push(alias);
+  }
+  return { aliases, tags: tagList(readList(fmRaw, 'tags')) };
+}
+
 // `actor` is 'human', 'agent' or '' as it always was; `agent_name` is which agent, '' when the tail
 // does not say. The bare word is looked for first, so a tail written before names existed reads
 // exactly as before; a named agent is looked for after the first field, which is the author's.
+// `tags` is the `#name` part, wherever it sits; every other part is read as if it were not there.
 function parseBy(text) {
-  const parts = String(text || '').split('·').map((part) => part.trim());
+  const tags = [];
+  const parts = String(text || '').split('·').map((part) => part.trim()).filter((part) => {
+    if (!TAGS_PART_RE.test(part)) return true;
+    for (const tag of tagList(part.split(/\s+/))) if (!tags.includes(tag)) tags.push(tag);
+    return false;
+  });
   let at = parts.findIndex((part) => part === 'human' || part === 'agent');
   if (at === -1) at = parts.findIndex((part, index) => index > 0 && NAMED_AGENT_RE.test(part));
   if (at === -1 && NAMED_AGENT_RE.test(parts[0])) at = 0;
@@ -172,11 +219,13 @@ function parseBy(text) {
   const actor = at === -1 ? '' : named ? 'agent' : parts[at];
   const state = parts.find((part) => STATES.includes(part)) || '';
   const author = parts.find((part, index) => part && index !== at && part !== actor && part !== state) || '';
-  return { author, actor, agent_name: named ? named[1] : '', confirmed: state === 'confirmed', retracted: state === 'retracted', record: state === 'record' };
+  // `tags` only when the tail has some, so a tail without them parses exactly as before.
+  return { author, actor, agent_name: named ? named[1] : '', confirmed: state === 'confirmed', retracted: state === 'retracted', record: state === 'record', ...(tags.length ? { tags } : {}) };
 }
 
 const renderActor = (by) => (by.actor !== 'agent' ? 'human' : agentName(by.agent_name) ? `agent ${agentName(by.agent_name)}` : 'agent');
-const renderBy = (by) => `${by.author || 'unknown'} · ${renderActor(by)} · ${by.retracted ? 'retracted' : by.record ? 'record' : by.confirmed ? 'confirmed' : 'unconfirmed'}`;
+const renderBy = (by) => `${by.author || 'unknown'} · ${renderActor(by)} · ${by.retracted ? 'retracted' : by.record ? 'record' : by.confirmed ? 'confirmed' : 'unconfirmed'}`
+  + `${renderTags(by.tags) ? ` · ${renderTags(by.tags)}` : ''}`;
 
 // A line Cogby wrote for one of its own commands before the `record` state existed. Told by both
 // halves at once: the source Cogby gives itself for that command, and the words that command writes.
@@ -307,12 +356,14 @@ const renderReview = (review) => `reviewed: ${review.outcome}, decision of ${rev
 
 // A timeline line with its writer's tail replaced, and every other character left as it is. This is
 // the one edit ever made to a line that is already on a page: its state, never its words. Which
-// agent wrote the line is kept from the tail it had, unless `by` names one itself.
+// agent wrote the line, and its tags, are kept from the tail it had, unless `by` names them itself.
 function retagLine(line, by) {
   const text = String(line).trimEnd();
   const tail = BY_RE.exec(text);
-  const agent_name = by.agent_name !== undefined ? by.agent_name : tail ? parseBy(tail[1]).agent_name : '';
-  return `${tail ? text.slice(0, tail.index) : text} [${renderBy({ ...by, agent_name })}]`;
+  const had = tail ? parseBy(tail[1]) : { agent_name: '' };
+  const agent_name = by.agent_name !== undefined ? by.agent_name : had.agent_name;
+  const tags = by.tags !== undefined ? by.tags : had.tags || [];
+  return `${tail ? text.slice(0, tail.index) : text} [${renderBy({ ...by, agent_name, tags })}]`;
 }
 
 const renderTimelineLine = (entry) => `- **${entry.date}** | ${cleanSource(entry.source)} — ${oneLine(entry.summary)} [${renderBy(entry)}]`;
@@ -372,7 +423,7 @@ function parseFacts(truth) {
     const by = parseBy(get('by'));
     facts.push({
       row, claim: get('claim'), kind: get('kind') || 'fact', valid_from: get('valid_from'), valid_until: get('valid_until'),
-      source: get('source'), author: by.author, actor: by.actor, agent_name: by.agent_name, confirmed: by.confirmed, recorded: get('recorded'),
+      source: get('source'), author: by.author, actor: by.actor, agent_name: by.agent_name, confirmed: by.confirmed, tags: by.tags || [], recorded: get('recorded'),
       superseded_by: superseded ? Number(superseded[1]) : null, expired_at: expired ? expired[1] : null,
       retracted_at: retracted ? retracted[1] : null,
     });
@@ -384,9 +435,12 @@ const factStatus = (fact) => (fact.superseded_by ? `superseded by #${fact.supers
   : fact.retracted_at ? `retracted ${fact.retracted_at}` : 'active');
 const isActive = (fact) => !fact.superseded_by && !fact.expired_at && !fact.retracted_at;
 
+// A `by` cell typed by hand with tags and no writer keeps just its tags: there is no writer to name.
+const factBy = (fact) => (fact.author || fact.actor ? renderBy(fact) : renderTags(fact.tags));
+
 function renderFacts(facts) {
   const rows = facts.map((fact) => `| ${[fact.row, cell(fact.claim), cell(fact.kind), fact.valid_from || '', fact.valid_until || '',
-    cell(fact.recorded || ''), cell(fact.source), fact.author || fact.actor ? renderBy(fact) : '', factStatus(fact)].join(' | ')} |`);
+    cell(fact.recorded || ''), cell(fact.source), factBy(fact), factStatus(fact)].join(' | ')} |`);
   return ['## Facts', `| ${FACT_COLUMNS.join(' | ')} |`, `|${FACT_COLUMNS.map(() => '---').join('|')}|`, ...rows].join('\n');
 }
 
@@ -469,8 +523,9 @@ function parsePage(relPath, rawText, options = {}) {
   const timeline = timelineText.split('\n').map(parseTimelineLine).filter(Boolean);
   // A run recorded on a routine's page before `record` existed: bookkeeping, like the ones written now.
   if (type === 'routine') for (const line of timeline) if (line.actor && RAN_RE.test(line.summary)) line.record = true;
+  const { aliases, tags } = namesOf(fmRaw);
   return {
-    slug, fmRaw, frontmatter, hasMarker, truth, timelineText,
+    slug, fmRaw, frontmatter, hasMarker, truth, timelineText, aliases, tags,
     document: !!options.document && !hasMarker,
     type,
     title: titleOf(frontmatter, truth, slug),
@@ -549,6 +604,7 @@ module.exports = {
   MARKER, FACT_COLUMNS, KINDS, lf, isDate, oneLine,
   splitFrontmatter, parseFrontmatter, setField, setBlock, dropField,
   parseTimelineLine, renderTimelineLine, cleanSource, insertTimelineLine, parseBy, renderBy, retagLine, agentName, isDecision, asDecision, isLegacyRecord,
+  tagName, isTag, tagList, renderTags, nameKey, namesOf,
   WHO, OUTCOMES, parseDecision, parseReview, renderReview, parseWho, renderWho,
   parseFacts, renderFacts, replaceFacts, factStatus, isActive, truthText,
   extractLinks, slugOf, parsePage, renderPage, chunkPage,

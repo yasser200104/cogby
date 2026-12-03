@@ -23,7 +23,11 @@ test('the tool list is the one the plugin documents', (t) => {
   const documented = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests', 'tools.json'), 'utf8')).sort();
   assert.deepEqual(names, documented);
   const size = JSON.stringify(listed.result.tools).length;
-  assert.ok(size < 10800, `the tool descriptions are ${size} characters: every session pays for them`);
+  // 10800 until 2026-11-30, when `log` and `remember` took `tags` and `new_tag` (about 210 characters);
+  // 11050 until `search` took `since`, `tag` and `sort` the same day (about 85, with no words added
+  // about the richer hits: their fields say what they are); 11100 until `around` was added on
+  // 2026-12-01, the one new tool of the map (about 560 characters).
+  assert.ok(size < 11700, `the tool descriptions are ${size} characters: every session pays for them`);
 });
 
 test('the server and each tool have a name a person can read', (t) => {

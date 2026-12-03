@@ -74,31 +74,11 @@ function descriptionOf(content) {
   return '';
 }
 
+// A page's other names. Read by the same parser as the index reads them (frontmatter.cjs readList),
+// so a name found here is one `cogby search` and `lookup` find too.
 function aliasesOf(content) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(String(content || ''));
-  if (!m) return [];
-  const lines = m[1].split(/\r?\n/);
-  const out = [];
-  for (let i = 0; i < lines.length; i++) {
-    const kv = /^aliases:\s*(.*)$/.exec(lines[i]);
-    if (!kv) continue;
-    const v = kv[1].replace(/\s+#.*$/, '').trim();
-    if (v.startsWith('[')) {
-      for (const a of v.replace(/^\[/, '').replace(/\]$/, '').split(',')) {
-        const t = a.trim().replace(/^["']|["']$/g, '').trim();
-        if (t) out.push(t);
-      }
-    } else if (v) {
-      out.push(v.replace(/^["']|["']$/g, '').trim());
-    } else {
-      for (let j = i + 1; j < lines.length && /^\s+-\s+/.test(lines[j]); j++) {
-        const t = lines[j].replace(/^\s+-\s*/, '').replace(/\s+#.*$/, '').trim().replace(/^["']|["']$/g, '').trim();
-        if (t) out.push(t);
-      }
-    }
-    break;
-  }
-  return [...new Set(out)];
+  return m ? require('./frontmatter.cjs').readList(m[1], 'aliases') : [];
 }
 
 const PURPOSE_HEADINGS = /^##+\s*(remit|outcome|what|what it is|purpose|mission|why|goal)\b/i;

@@ -89,6 +89,26 @@ function repoCommits(brain, since) {
   return out;
 }
 
+// The pages whose summary lags behind their lines: the newest line more than 14 days after the day the
+// page was last reviewed (`last-reviewed`). The same rule search and the map mark (map-for.cjs
+// behindOf). Archived work and meeting records are left out, as for staleness.
+function behindPages(db, pages) {
+  const { behindOf } = require('./map-for.cjs');
+  const newest = db.prepare('SELECT MAX(date) AS d FROM timeline_entries WHERE page_id = ? AND retracted = 0 AND record = 0');
+  const front = db.prepare('SELECT frontmatter FROM pages WHERE id = ?');
+  const out = [];
+  for (const row of pages) {
+    if (/^archive\//i.test(row.slug) || row.type === 'meeting') continue;
+    const line = (newest.get(row.id) || {}).d;
+    if (!line) continue;
+    let fm = {};
+    try { fm = JSON.parse((front.get(row.id) || {}).frontmatter || '{}') || {}; } catch { fm = {}; }
+    const days = behindOf(fm, line);
+    if (days) out.push({ slug: row.slug, reviewed: fm['last-reviewed'], newest: line, days });
+  }
+  return out;
+}
+
 // Rewriting a page's current truth takes a model and the owner's say, so this pass does not do it.
 // It lists the pages with evidence newer than the last pass and touches none of them.
 function rewriteTruth(db, since) {
@@ -145,6 +165,15 @@ function asked(brain, now, since) {
   return days.map((day) => askedOn(brain, day)).filter(Boolean);
 }
 
+// The owner's own name, from USER.md ("**Who:** Yasser."), so it is never listed as a name with no page.
+function ownerNames(brain) {
+  try {
+    const text = fs.readFileSync(path.join(brain, '.cogby', 'self', 'USER.md'), 'utf8');
+    const m = /\*\*Who:\*\*\s*([^.\n]+)/.exec(text);
+    return m ? [m[1].trim(), m[1].trim().split(/\s+/)[0]] : [];
+  } catch { return []; }
+}
+
 function dream(brain, options = {}) {
   const now = options.now ? new Date(options.now) : new Date();
   const today = isoDay(now);
@@ -163,7 +192,7 @@ function dream(brain, options = {}) {
     return {
       index: {
         pages: one('SELECT COUNT(*) AS n FROM pages'),
-        links: one('SELECT COUNT(*) AS n FROM links WHERE to_page IS NOT NULL'),
+        links: one("SELECT COUNT(*) AS n FROM links WHERE to_page IS NOT NULL AND type != 'named'"),
         unresolved_links: db.prepare(
           'SELECT p.slug, l.target FROM links l JOIN pages p ON p.id = l.from_page WHERE l.to_page IS NULL ORDER BY p.slug, l.target',
         ).all().map((row) => ({ ...row })),
@@ -173,7 +202,15 @@ function dream(brain, options = {}) {
       },
       facts: checkFacts(db, today),
       stale: pages.map((row) => staleness(db, row, today)).filter(Boolean),
+      // The other half of staleness: a page whose lines moved on while its summary did not.
+      ...(require('../lib/switches.cjs').off('COGBY_NO_RICH_SEARCH', options.env) ? {} : { behind: behindPages(db, pages) }),
       rewrite: rewriteTruth(db, since),
+      // Names the brain keeps writing with no page of their own (core/brain/names.cjs), from the
+      // lines since the last pass and what the owner asked: the look-back files the people and
+      // organizations among them. A hint, never written by this pass. Off with COGBY_NO_TAGS=1.
+      ...(require('../lib/switches.cjs').off('COGBY_NO_TAGS', options.env) ? {} : (() => {
+        try { return { no_page: require('./names.cjs').unpaged(db, { since: since.slice(0, 10), asks: days, owner: ownerNames(brain), min: 2, limit: 15 }) }; } catch { return {}; }
+      })()),
     };
   }, { sync: true, quick: false });
   const repos = repoCommits(brain, since);
@@ -194,4 +231,4 @@ function dream(brain, options = {}) {
   return { brain, ran_at: now.toISOString(), since, sync, ...report, repos, days, routines_recorded: routines };
 }
 
-module.exports = { dream, staleness, newestEvidence, rewriteTruth, asked, askedOn, STALE_DAYS, isoDay };
+module.exports = { dream, staleness, newestEvidence, rewriteTruth, asked, askedOn, ownerNames, STALE_DAYS, isoDay };

@@ -527,7 +527,7 @@ test('the look-back proposes and never makes, and is offered among the built-in 
   assert.match(text, /`cogby routines offered /, 'a routine it proposes passes the same gate as any offered routine');
   assert.match(text, /`cogby notify --all --json`/, 'it checks what was proposed before');
   assert.match(text, /under `quiet`, propose nothing/);
-  assert.match(text, /It proposes; it never makes\./);
+  assert.match(text, /It proposes; it never makes, except the pages of Step 1b\./);
   assert.match(text, /Three at most|three at most/i);
   assert.match(skill('routines'), /built-in ones that are missing[\s\S]*a daily look-back/);
 });

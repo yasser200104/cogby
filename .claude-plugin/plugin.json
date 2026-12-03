@@ -1,6 +1,6 @@
 {
   "name": "cogby",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Cogby, a personal brain for Claude Code: skills, the session hooks that load a brain's memory and wrap up its sessions, and the brain's own tools. Works on its own.",
   "author": {
     "name": "Yasser Mouhajir"
@@ -23,6 +23,17 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/.claude/hooks/plugin-hook.cjs\" brain-context"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/.claude/hooks/plugin-hook.cjs\" prompt-pointers",
+            "timeout": 5
           }
         ]
       }

@@ -50,7 +50,7 @@ left out stays unconfirmed. Never pass `confirmed_by_owner` for a line the owner
 A project is one page, `projects/<name>/card`. For each project this session worked on:
 
 - **What was finished** is a timeline line: the `log` tool on `projects/<name>/card`, one line per
-  piece of work, with its `source` (the commit, the file, this session).
+  piece of work, with its `source` (the commit, the file, this session) and its `tags` from `cogby tags` (a new one only when none fits: `new_tag`, said in the report).
 - **A decision** is a timeline line too, marked as one: `log` with `decision: true`, one line
   with the reason in it, and `who` made the call: `owner` (they decided on their own), `accepted`
   (they took your suggestion) or `overrode` (they chose against it). Pass `expect` and `review`
@@ -73,8 +73,8 @@ follows is proposed in Step 5). About nothing in particular: the day's log, `log
 
 ## Step 3: File what was learned
 
-Hand durable items to `capture`: a fact that is now known, something that happened, a to-do the
-owner asked for. Do not file them yourself. Most sessions have none; skip silently.
+Hand durable items to `capture`: a fact now known, something that happened, a to-do the owner asked
+for, a person, tool, process or topic spoken of with no home (`no_page`). Do not file them yourself. Most sessions have none; skip silently.
 
 ## Step 4: What waits on the owner
 
