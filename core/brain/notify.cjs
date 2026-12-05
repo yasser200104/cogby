@@ -153,7 +153,9 @@ function change(brain, id, what, how) {
   });
 }
 
-const setStatus = (brain, id, status) => change(brain, id, status, (item) => { item.status = status; });
+// `changed` is when an entry's status last moved (seen, cleared, answered, put off): `updated` moves
+// on a comment too, so it cannot say when something left the waiting list.
+const setStatus = (brain, id, status) => change(brain, id, status, (item) => { item.status = status; item.changed = stamp(); });
 // "Later" is an answer too, and a counted one: the entry stays unread and says how often it was put off.
 // A dismissed entry is refused: the owner cleared it, and a "later" sent before that (from the command
 // center, applied late or twice) must not bring it back.
@@ -161,7 +163,15 @@ const later = (brain, id) => change(brain, id, 'later', (item) => {
   if (item.status === 'dismissed') throw new BrainError('DISMISSED', `Notification ${id} was dismissed, so it cannot be put off.`, 'A dismissed notification stays cleared. If it needs the owner again, add a new one.');
   item.snoozed = (Number.isInteger(item.snoozed) ? item.snoozed : 0) + 1;
   item.status = 'unread';
+  item.changed = stamp();
 });
+
+// How much an entry matters, set by the owner from the page's P1 button: high, or back to normal.
+function setPriority(brain, id, priority) {
+  const word = String(priority == null ? '' : priority).trim().toLowerCase();
+  if (!PRIORITIES.includes(word)) throw new BrainError('BAD_PRIORITY', `Priority is normal or high, not "${priority || ''}".`, 'cogby notify priority <id> high|normal');
+  return change(brain, id, `priority ${word}`, (item) => { item.priority = word; });
+}
 
 function answer(brain, id, option) {
   const chosen = line(option, 80);
@@ -171,6 +181,7 @@ function answer(brain, id, option) {
     if (!options.includes(chosen)) throw new BrainError('BAD_ANSWER', `"${chosen}" is not one of this notification's answers.`, `Its answers: ${options.join(' | ')}`);
     item.answer = chosen;
     item.status = 'read';
+    item.changed = stamp();
   });
 }
 
@@ -205,7 +216,17 @@ function forView(brain, now = new Date()) {
   const acted = all.filter((item) => item.status === 'acted' && item.days_old !== null && item.days_old <= ACTED_DAYS)
     .sort((a, b) => (a.created < b.created ? 1 : -1)).slice(0, 8);
   const oldest = waiting.reduce((max, item) => (item.days_old !== null && item.days_old > max ? item.days_old : max), 0);
-  return { waiting, acted, count: waiting.length, oldest_days: waiting.length ? oldest : null, ...(store.unreadable ? { unreadable: store.unreadable } : {}) };
+  // What moved since the start of yesterday: how many left the waiting list (seen, answered or
+  // cleared), and how many of the ones waiting arrived marked high. An entry changed before the
+  // `changed` stamp existed is read by its `updated`.
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const from = stamp(yesterday);
+  const since = {
+    from: from.slice(0, 10),
+    cleared: store.items.filter((item) => (item.status === 'read' || item.status === 'dismissed') && String(item.changed || item.updated || '') >= from).length,
+    new_p1: waiting.filter((item) => item.priority === 'high' && item.created >= from).length,
+  };
+  return { waiting, acted, count: waiting.length, oldest_days: waiting.length ? oldest : null, since, ...(store.unreadable ? { unreadable: store.unreadable } : {}) };
 }
 
-module.exports = { add, list, later, answer, comment, setStatus, forView, read, storeFile, STATUSES, PRIORITIES };
+module.exports = { add, list, later, answer, comment, setStatus, setPriority, forView, read, storeFile, STATUSES, PRIORITIES };

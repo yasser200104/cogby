@@ -2,6 +2,37 @@
 
 What changed in each version of the Cogby plugin, newest first.
 
+## 0.6.0 (2026-12-05)
+
+My view, redesigned with its owner: a page you answer from, not a report you read.
+
+- **A new look.** A white page with a purple bar on the left: Home and Inbox, then Plan, Tasks and
+  Notes, then Projects and Apps, and My Cogby at the foot. On a phone the bar sits at the bottom, with
+  More for what does not fit.
+- **Home says what matters today.** Under the date, "Your day at a glance": one sentence and up to
+  three lines, each with one place to go, made from your calendar, what is P1, your promises and what
+  is due. The day's calendar shows only when it has meetings.
+- **An inbox you can clear.** Unread and All; a row you open counts as read. Two groups, Needs you
+  and FYI, with Gmail, Slack and Cogby as sources and your own tags beside the built-in ones. Once a
+  day, a small "Since yesterday" card says what changed.
+- **Promises live in the inbox.** What you promised and what was promised to you, read from your
+  brain's commitments, each with what Cogby suggests, a message ready to copy, and Done, Give more
+  time or Drop it. A promise you close stays closed, and stays on its page as kept or dropped.
+- **Plan replaces Priorities.** This week's priorities, changed where you see them (rename, reorder,
+  done, move to next week, remove, add), with what each day of the week holds above them. Next week is
+  Cogby's proposal, with a reason on each line, until you approve it. Last week is a look back. Month,
+  quarter and year goals are optional and stay quiet when empty.
+- **Tasks, today first.** Late, today, this week, later, no date; what is only planned inside a
+  project is folded away.
+- **Notes and Apps are tabs of their own.** A note opens beside the list as a plain place to write,
+  and becomes a task, goes to Cogby or is filed in a project. Apps holds only the links you chose, in
+  groups and with your own tags; "save this as an app" in a chat adds one.
+- **Copy prompt is Cogby in the top corner.** Asleep while nothing is ready, a button with the count
+  when something is, then a short card that says where to paste it.
+- **New commands** behind all of it: `cogby plan`, `cogby promises`, `cogby apps`, `cogby note
+  edit`, `cogby notify priority`, `cogby view seen`, `cogby view label` and `cogby view apply`,
+  which applies in one go what you pressed on the page.
+
 ## 0.5.0 (2026-12-03)
 
 Finding what you know: the brain becomes a map Claude walks, and every recurring name gets a home.

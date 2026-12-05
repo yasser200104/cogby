@@ -212,6 +212,21 @@ function setNote(brain, id, action) {
   return { note: shownNote(done.item), commit: done.commit };
 }
 
+// A note's words, its details or its project changed in place: what My view does when the owner
+// edits a note or files it in a project. "none" takes the details or the project off.
+function editNote(brain, id, fields = {}) {
+  if (fields.text === undefined && fields.body === undefined && fields.project === undefined) throw new BrainError('USAGE', 'Nothing to change.', 'cogby note edit <id> [--text "…"] [--body "…"|none] [--project NAME|none]');
+  const done = change(brain, 'note', (items) => {
+    const item = findIn(items, id, 'note');
+    if (fields.text !== undefined) { const text = line(fields.text, NOTE_MAX); if (!text) throw new BrainError('NO_TEXT', 'A note needs words.', ''); item.text = text; }
+    if (fields.body !== undefined) item.body = details(fields.body);
+    if (fields.project !== undefined) item.project = fields.project === 'none' ? '' : projectName(fields.project);
+    item.updated = stamp();
+    return { item, message: subject('note edit', item.text) };
+  });
+  return { note: shownNote(done.item), commit: done.commit };
+}
+
 function listNotes(brain, options = {}) {
   const store = read(brain, 'note');
   const notes = store.items.map(shownNote).filter((item) => (options.all ? item.status !== 'deleted' : item.status === 'open'))
@@ -236,4 +251,4 @@ function forView(brain, now = new Date()) {
   };
 }
 
-module.exports = { projectName, addTodo, setTodo, editTodo, listTodos, todosText, addNote, setNote, listNotes, forView, storeFile, TODO_STATUSES, NOTE_STATUSES };
+module.exports = { projectName, addTodo, setTodo, editTodo, listTodos, todosText, addNote, setNote, editNote, listNotes, forView, storeFile, TODO_STATUSES, NOTE_STATUSES };

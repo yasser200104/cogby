@@ -31,18 +31,36 @@ const HELP = `Brain commands:
   view [--json]                               What you need to see: projects and where each stopped, the last lines
                                               written, stale pages, mounted sources (--artifact URL records where
                                               the page made from it was published)
-  view --html [--meetings FILE] [--runs FILE] [--sessions FILE] [--tasks FILE]
+  view --html [--meetings FILE] [--runs FILE] [--sessions FILE] [--tasks FILE] [--week FILE] [--artifacts FILE]
+            [--glance FILE] [--answered N]
                                               Build the command center page from that snapshot: output/brain-view.html
                                               to open, and the same page ready to publish. Each FILE is JSON a session
                                               read for this page: today's meetings, a list from a calendar; --runs, each
                                               scheduled task's last run, { "<task id>": { link, at, summary } };
                                               --sessions, the open chats, a list of { id, title, state, needs, where,
                                               project, at, link }; --tasks, the to-dos kept in a tool of your own, a
-                                              list of { id, text, due, done, tool, link, project }
+                                              list of { id, text, due, done, tool, link, project }; --week, the
+                                              week's calendar events, a list of { title, start }; --artifacts, your
+                                              Claude pages, a list of { name, url, kind, date }; --glance, the day in
+                                              a few words, { day, at, text, lines: [{ text, label, href }] };
+                                              --answered N, how many of what was cleared you answered yourself
   view --html --project NAME                  Build one project's own dashboard page: output/dashboard-NAME.html
                                               (--artifact URL --project NAME records where it was published)
   view auto on | off | status                 Keep the view page up to date on its own, after onboarding and at each
                                               wrap-up (the default), or make it only when asked
+  view artifact <URL|none> [--project NAME] [--slug ID]
+                                              The same as --artifact: where the page was published (--slug: its id there)
+  view seen <key> [<key> …] | unseen <key>    What you have seen in the page's inbox. A key is an item as the page
+                                              names it: a notification's id (ntf-…), promise:<page>#<row>, or
+                                              routine:<title>|<date>
+  view labels                                 Your own inbox labels, and which item carries which
+  view label add | remove "<name>"            Add a label to your list, or take one off the list and off every item
+  view label put | take <key> "<name>"        Put a label on one item (a new one joins the list), or take it off
+  view apply --file <json> [--source "<text>"]
+                                              Apply what was pressed on the page: a list of change documents
+                                              ([{ kind, … }] or { changes: [ … ] }), each applied in order and
+                                              reported in one line; one failing never stops the others. The
+                                              source of what they write is "My view" unless said
   map                                         What the brain holds: every project, area, resource and archive entry
                                               with its one line (the first sentence under its card's title).
                                               Reads the index as it is; there is no map file to keep up to date
@@ -184,10 +202,40 @@ const HELP = `Brain commands:
                                               --status acted [--reason "…"] [--undo "…"] is for what needs nothing from the
                                               owner: something done without asking, shown under "Done without you"
   notify read | dismiss | later <id>          Mark one seen, clear it, or put it off (counted)
+  notify priority <id> high | normal          Mark one P1 (high), or back to normal
   notify answer <id> "<option>"               Answer one that asks a question
   notify comment <id> "<words>"               Add your words to one
   project status <name> <status>              A project's status, on its card: planning, active, on-hold or done.
                                               The old one stays in the card's timeline
+  promises                                    What was promised to you and by you: every open commitment in the brain,
+                                              the soonest due first, each named by its page and row (areas/people/mira#2)
+  promises done | drop <id> --source "<evidence>"
+                                              It was kept, or let go: the row stays on its page, marked expired, and a
+                                              line on that page says which
+  promises due <id> <YYYY-MM-DD> --source "<evidence>"
+                                              The same promise with a new date; the old row stays, superseded
+  plan [--week this|next|last|YYYY-MM-DD]     A week's priorities (areas/weekly/<its Monday>.md) and your goals.
+                                              Every plan command below takes --week; the default is this week
+  plan add "<title>" [--detail "…"] [--projects a,b] [--why "…"]
+  plan rename <n> "<title>" | move <n> <to> | done <n> | reopen <n>
+  plan drop <n> | defer <n>                   Not this week; or moved to next week, and added there (next week's
+                                              note starts from Cogby's proposal when it has none)
+  plan set --file <json> [--week …]           The whole list of a week at once: { items: [{ title, detail, projects,
+                                              steps, why, status }], approved }. Only the item lines are rewritten
+  plan propose [--week next] [--file <json>] [--force]
+                                              Write Cogby's proposal as that week's note, not yet approved: what the
+                                              week before left open, what waits marked P1, what you promised for it
+                                              (or the items in the file). An approved week is kept unless --force
+  plan approve [--week next]                  Your yes to a week (a week with no note is approved as proposed)
+  plan recap "<text>" [--week this|last]      How the week went, under "## How it went"
+  plan goal add <month|quarter|year> "<goal>" | rename <level> <n> "<goal>" | remove <level> <n>
+                                              Your goals (areas/weekly/goals.md)
+  apps                                        The links on My view's Apps page, and your tags for them
+  apps add "<name>" <https link> [--kind "…"] [--group "…"] [--account WORD] [--source "…"]
+                                              The same link twice is one app: the one already there is given back
+  apps remove <id|link|name> | group <id> "<group>"
+  apps tag | untag <id> "<tag>"               A tag put on an app joins your list
+  apps tags add | remove "<tag>"              Removing one takes it off every app
   todo                                        Your own to-dos still open (--all for every one, --md as a checklist)
   todo add "<text>" [--project NAME] [--due YYYY-MM-DD] [--body "…"] [--by cogby]
                                               In a linked folder the project is that folder's page (--project none: no project).
@@ -198,6 +246,7 @@ const HELP = `Brain commands:
   note                                        Your quick notes, newest first (--all with the dismissed ones)
   note add "<text>" [--body "…"] [--project NAME]
   note dismiss | reopen <id>
+  note edit <id> [--text "…"] [--body "…"|none] [--project NAME|none]
   mirror                                      The Notion mirror, an extra that is off until you turn it on: a copy of
                                               your projects, areas, people, open to-dos and decisions under one Notion
                                               page. Shows whether it is on, where it lives and what an update would write
@@ -234,7 +283,7 @@ The line left by a link, a routine command or a change of a project's status
 ends in "record": it says what was run, claims nothing, and needs no confirming.`;
 
 // The commands whose write carries who wrote it.
-const SIGNED = new Set(['log', 'remember', 'decisions', 'confirm', 'retract', 'routines', 'project', 'link', 'meetings']);
+const SIGNED = new Set(['log', 'remember', 'decisions', 'confirm', 'retract', 'routines', 'project', 'link', 'meetings', 'promises']);
 const NOT_HUMAN = 'cogby: --human (or COGBY_ACTOR=human) is not honoured inside a Claude session: this was written as an agent\'s, unconfirmed. '
   + 'The owner confirms it with `cogby confirm`.';
 
@@ -513,6 +562,28 @@ function human(command, result) {
     const what = { auto: 'when a session closes, a background Claude commits the brain and pushes it to its own remote', review: 'when a session closes, a background Claude commits the brain, does not push, and leaves you a notification', off: 'nothing happens on its own when a session closes; run the wrap-up skill when you want one' }[result.wrapup];
     return `Automatic wrap-up: ${result.wrapup} (${what}).${result.forced_by_env ? ' Set by BRAIN_WRAPUP_MODE, which overrides the saved setting.' : ''}`;
   }
+  if (command === 'view' && result.applied) return require('./apply.cjs').applyText(result);
+  if (command === 'view' && result.view_state) {
+    const state = result.view_state;
+    if (result.did === 'labels') {
+      if (!state.labels.length) return 'No labels yet. Add one: cogby view label add "<name>"';
+      return state.labels.map((label) => { const on = Object.keys(state.labelled).filter((key) => state.labelled[key].includes(label)); return `${label}${on.length ? `  ${on.join(', ')}` : ''}`; }).join('\n');
+    }
+    const what = result.label ? `"${result.label}"${result.keys ? ` · ${result.keys.join(', ')}` : ''}` : (result.keys || []).join(', ');
+    return result.status === 'unchanged' ? `Nothing changed (${result.did}: ${what}).` : `View ${result.did}: ${what}${saved(result)}`;
+  }
+  if (command === 'promises') return require('./promises.cjs').text(result);
+  if (command === 'plan') return require('./plan.cjs').text(result);
+  if (command === 'apps') {
+    if (result.unreadable) return `The apps store cannot be read, so nothing is shown: ${result.unreadable.file} (${result.unreadable.why}). Nothing will be written to it until it is repaired or moved aside.`;
+    if (result.apps) {
+      const tags = result.tags.length ? `\nTags: ${result.tags.join(', ')}` : '';
+      return result.apps.length ? `${result.apps.map((a) => `${a.id}  ${a.name}${a.group ? ` · ${a.group}` : ''}${a.kind ? ` · ${a.kind}` : ''}${a.account ? ` · ${a.account}` : ''}${a.tags.length ? ` · #${a.tags.join(' #')}` : ''}\n    ${a.url}`).join('\n')}${tags}` : `No apps yet. Add one: cogby apps add "<name>" https://…${tags}`;
+    }
+    if (!result.app) return `App tag ${result.tag}: ${result.status}${saved(result)}`;
+    if (result.status === 'exists') return `Already there as ${result.app.id} (${result.app.name}): ${result.app.url}. Nothing written.`;
+    return `App ${result.app.id}: ${result.status}${result.tag ? ` "${result.tag}"` : ''} · ${result.app.name}${saved(result)}`;
+  }
   if (command === 'view') {
     if (result.publish) return `${result.project ? `Dashboard for ${result.project}` : 'Command center'} built: ${result.file}\nTo publish: ${result.publish}${result.artifact ? `\nPublished at: ${result.artifact}` : ''}\n${result.waiting} waiting for you${result.meetings === null ? ', no calendar read' : `, ${result.meetings} meetings`}.`;
     if (result.projects === undefined && result.auto !== undefined) {
@@ -708,7 +779,11 @@ function noteCommand(brain, args, flags, cwd) {
     return todo.addNote(brain, { text: args[1], body: flags.body, project: projectIn(brain, flags, cwd), source: flags.source });
   }
   if (action === 'dismiss' || action === 'reopen') { if (args.length !== 2) throw usage(`cogby note ${action} <id>`); return todo.setNote(brain, args[1], action); }
-  throw usage(`note ${action}: use add, list, dismiss or reopen.`);
+  if (action === 'edit') {
+    if (args.length !== 2) throw usage('cogby note edit <id> [--text "…"] [--body "…"|none] [--project NAME|none]');
+    return todo.editNote(brain, args[1], { text: flags.text, body: flags.body, project: flags.project });
+  }
+  throw usage(`note ${action}: use add, list, dismiss, reopen or edit.`);
 }
 
 function notifyCommand(brain, args, flags, env) {
@@ -723,12 +798,112 @@ function notifyCommand(brain, args, flags, env) {
   }
   if (action === 'read' || action === 'dismiss') return notify.setStatus(brain, one(`${action} <id>`), action === 'read' ? 'read' : 'dismissed');
   if (action === 'later') return notify.later(brain, one('later <id>'));
+  if (action === 'priority') { if (args.length !== 3) throw usage('cogby notify priority <id> high|normal'); return notify.setPriority(brain, args[1], args[2]); }
   if (action === 'answer') { if (args.length !== 3) throw usage('cogby notify answer <id> "<option>"'); return notify.answer(brain, args[1], args[2]); }
   if (action === 'comment') {
     if (args.length !== 3) throw usage('cogby notify comment <id> "<words>"');
     return notify.comment(brain, args[1], args[2], { author: require('./write.cjs').writer(brain, { env, author: flags.author }).author, source: flags.source });
   }
-  throw usage(`notify ${action}: use add, list, read, dismiss, later, answer or comment.`);
+  throw usage(`notify ${action}: use add, list, read, dismiss, later, priority, answer or comment.`);
+}
+
+// What My view keeps and sends back (core/brain/apps.cjs, viewstate.cjs, promises.cjs, plan.cjs,
+// apply.cjs). Their commands and flags are named here, apart from the lists at the top.
+for (const name of ['apps', 'promises', 'plan']) COMMANDS.add(name);
+for (const flag of ['--group', '--account', '--detail', '--projects', '--week', '--file', '--slug']) VALUE_FLAGS.add(flag);
+for (const flag of ['--artifacts', '--glance', '--answered']) VALUE_FLAGS.add(flag);
+BOOL_FLAGS.add('--force');
+
+// A JSON file a command is given, read from the folder the command ran in.
+function readJson(file, cwd, what) {
+  try { return JSON.parse(require('fs').readFileSync(path.resolve(cwd, file), 'utf8').replace(/^\uFEFF/, '')); }
+  catch (error) { throw new BrainError('BAD_FILE', `Could not read ${what} from ${file}: ${error.message}`, 'Pass a JSON file.'); }
+}
+
+function appsCommand(brain, args, flags) {
+  const apps = require('./apps.cjs');
+  const action = args[0] || 'list';
+  const shape = 'cogby apps [list] | add "<name>" <https link> [--kind "…"] [--group "…"] [--account WORD] [--source "…"] | remove <id|link|name> | group <id> "<group>" | tag|untag <id> "<tag>" | tags add|remove "<tag>"';
+  const takes = (n) => { if (args.length !== n + 1) throw usage(shape); };
+  if (action === 'list') { if (args.length > 1) throw usage(shape); return apps.list(brain); }
+  if (action === 'add') { takes(2); return apps.add(brain, { name: args[1], url: args[2], kind: flags.kind, group: flags.group, account: flags.account, source: flags.source }); }
+  if (action === 'remove') { takes(1); return apps.remove(brain, args[1]); }
+  if (action === 'group') { takes(2); return apps.setGroup(brain, args[1], args[2]); }
+  if (action === 'tag') { takes(2); return apps.tag(brain, args[1], args[2]); }
+  if (action === 'untag') { takes(2); return apps.untag(brain, args[1], args[2]); }
+  if (action === 'tags') {
+    if (args.length === 1) return apps.list(brain);
+    takes(2);
+    if (args[1] === 'add') return apps.addTag(brain, args[2]);
+    if (args[1] === 'remove') return apps.removeTag(brain, args[2]);
+  }
+  throw usage(shape);
+}
+
+// `cogby view seen|unseen|label|labels|apply`: what the owner did on the page, kept in the brain.
+const VIEW_WORDS = ['seen', 'unseen', 'label', 'labels', 'apply'];
+function viewWords(brain, args, flags, who, cwd) {
+  const viewstate = require('./viewstate.cjs');
+  const now = require('../lib/clock.cjs').now(who.env);
+  const shape = 'cogby view seen <key> [<key> …] | unseen <key> | labels | label add|remove "<name>" | label put|take <key> "<name>" | apply --file <json> [--source "<text>"]';
+  const action = args[0];
+  if (action === 'seen') { if (args.length < 2) throw usage(shape); return viewstate.seen(brain, args.slice(1), { now }); }
+  if (action === 'unseen') { if (args.length !== 2) throw usage(shape); return viewstate.unseen(brain, args[1], { now }); }
+  if (action === 'labels') { if (args.length !== 1) throw usage(shape); return viewstate.labels(brain); }
+  if (action === 'label') {
+    const word = args[1];
+    if ((word === 'add' || word === 'remove') && args.length === 3) return word === 'add' ? viewstate.addLabel(brain, args[2], { now }) : viewstate.removeLabel(brain, args[2], { now });
+    if ((word === 'put' || word === 'take') && args.length === 4) return word === 'put' ? viewstate.putLabel(brain, args[2], args[3], { now }) : viewstate.takeLabel(brain, args[2], args[3], { now });
+    throw usage(shape);
+  }
+  if (args.length !== 1 || flags.file === undefined) throw usage('cogby view apply --file <json> [--source "<text>"]');
+  return require('./apply.cjs').apply(brain, readJson(flags.file, cwd, 'the changes'), { source: flags.source, now, env: who.env, actor: who.actor, author: flags.author });
+}
+
+function promisesCommand(brain, args, flags, who) {
+  const promises = require('./promises.cjs');
+  const now = require('../lib/clock.cjs').now(who.env);
+  const by = { source: flags.source, now, env: who.env, actor: who.actor, author: flags.author };
+  const action = args[0] || 'list';
+  if (action === 'list' && args.length <= 1) return { promises: promises.list(brain, { now }) };
+  if ((action === 'done' || action === 'drop') && args.length === 2) return promises[action](brain, args[1], by);
+  if (action === 'due' && args.length === 3) return promises.setDue(brain, args[1], args[2], by);
+  throw usage('cogby promises [list] | done <id> --source "<evidence>" | drop <id> --source "<evidence>" | due <id> <YYYY-MM-DD> --source "<evidence>"');
+}
+
+function planCommand(brain, args, flags, env, cwd) {
+  const plan = require('./plan.cjs');
+  const now = require('../lib/clock.cjs').now(env);
+  const at = { week: flags.week, now };
+  const action = args[0] || 'show';
+  const shape = 'cogby plan [--week this|next|last|YYYY-MM-DD] | add "<title>" [--detail "…"] [--projects a,b] [--why "…"] | rename <n> "<title>" | move <n> <to> | done|reopen|drop|defer <n> | set --file <json> | propose [--file <json>] [--force] | approve | recap "<text>" | goal add|rename|remove …';
+  const takes = (n) => { if (args.length !== n + 1) throw usage(shape); };
+  if (action === 'show') { if (args.length) throw usage(shape); return { plan: plan.week(brain, plan.weekOf(flags.week, now)), goals: plan.goals(brain, now) }; }
+  if (action === 'add') { takes(1); return plan.add(brain, { title: args[1], detail: flags.detail, projects: flags.projects, why: flags.why }, at); }
+  if (action === 'rename') { takes(2); return plan.rename(brain, args[1], args[2], at); }
+  if (action === 'move') { takes(2); return plan.move(brain, args[1], args[2], at); }
+  if (['done', 'reopen', 'drop', 'defer'].includes(action)) { takes(1); return plan[action](brain, args[1], at); }
+  if (action === 'set') {
+    takes(0);
+    if (flags.file === undefined) throw usage('cogby plan set --file <json: { items: [ … ], approved? }> [--week …]');
+    const data = readJson(flags.file, cwd, 'the week');
+    return plan.setWeek(brain, plan.weekOf(flags.week, now), Array.isArray(data) ? data : data.items, { approved: !Array.isArray(data) && data.approved === true, proposed: !Array.isArray(data) && data.proposed === true, source: flags.source, now });
+  }
+  if (action === 'propose') {
+    takes(0);
+    const data = flags.file === undefined ? {} : readJson(flags.file, cwd, 'the proposal');
+    if (flags.file !== undefined && !Array.isArray(data.items)) throw new BrainError('BAD_FILE', `${flags.file} holds no "items" list.`, 'Pass { "items": [ { "title": "…", "detail": "…", "projects": [], "why": "…" } ], "note": "…" }.');
+    return plan.writeProposal(brain, data.items, { ...at, note: data.note, force: !!flags.force });
+  }
+  if (action === 'approve') { takes(0); return plan.approve(brain, at); }
+  if (action === 'recap') { takes(1); return plan.recap(brain, args[1], at); }
+  if (action === 'goal') {
+    if (args[1] === 'add' && args.length === 4) return plan.addGoal(brain, args[2], args[3], { now });
+    if (args[1] === 'rename' && args.length === 5) return plan.renameGoal(brain, args[2], args[3], args[4], { now });
+    if (args[1] === 'remove' && args.length === 4) return plan.removeGoal(brain, args[2], args[3], { now });
+    throw usage('cogby plan goal add <month|quarter|year> "<goal>" | rename <level> <n> "<goal>" | remove <level> <n>');
+  }
+  throw usage(shape);
 }
 
 // The Notion mirror: a copy of the brain under one Notion page, off until the owner turns it on (core/brain/mirror.cjs).
@@ -896,7 +1071,10 @@ function run(parsed, io) {
       if (args.length > 2 || !['on', 'off', 'status'].includes(action)) throw usage('cogby view auto on | off | status');
       return action === 'status' ? require('./view.cjs').autoStatus(where()) : require('./view.cjs').setAuto(where(), action === 'on');
     }
-    if (args.length) throw usage('cogby view [--json] [--html [--meetings FILE] [--runs FILE] [--sessions FILE] [--tasks FILE]] [--artifact URL|none] [--project NAME] | cogby view auto on|off|status');
+    if (VIEW_WORDS.includes(args[0])) return viewWords(where(), args, flags, { env, actor }, cwd);
+    // `view artifact <URL|none>` is `view --artifact <URL|none>` spelled as a word.
+    if (args[0] === 'artifact' && args.length === 2 && flags.artifact === undefined && !flags.html) return require('./view.cjs').setArtifact(where(), args[1], flags.project, flags.slug);
+    if (args.length) throw usage('cogby view [--json] [--html [--meetings FILE] [--runs FILE] [--sessions FILE] [--tasks FILE] [--week FILE] [--artifacts FILE] [--glance FILE] [--answered N]] [--artifact URL|none] [--project NAME] | cogby view auto on|off|status');
     if (flags.html) {
       let meetings; let runs; let sessions; let tasks;
       if (flags.tasks !== undefined) {
@@ -915,9 +1093,23 @@ function run(parsed, io) {
         try { runs = JSON.parse(require('fs').readFileSync(require('path').resolve(cwd, flags.runs), 'utf8').replace(/^\uFEFF/, '')); }
         catch (error) { throw new BrainError('BAD_RUNS', `Could not read the scheduled runs from ${flags.runs}: ${error.message}`, 'Pass a JSON file holding one object.'); }
       }
-      return require('./center.cjs').build(where(), { meetings, runs, sessions, tasks, meetingsReadAt: new Date().toTimeString().slice(0, 5), project: flags.project });
+      // The week's calendar, the owner's Claude pages and the day in a few words: read the same way.
+      const given = (flag, code, what, shape) => {
+        if (flags[flag] === undefined) return undefined;
+        try { return JSON.parse(require('fs').readFileSync(require('path').resolve(cwd, flags[flag]), 'utf8').replace(/^﻿/, '')); }
+        catch (error) { throw new BrainError(code, `Could not read ${what} from ${flags[flag]}: ${error.message}`, `Pass a JSON file holding ${shape}.`); }
+      };
+      const week = given('week', 'BAD_WEEK', 'the events of the week', 'a list');
+      const artifacts = given('artifacts', 'BAD_ARTIFACTS', 'the pages', 'a list');
+      const glance = given('glance', 'BAD_GLANCE', 'the glance', 'one object');
+      let answered;
+      if (flags.answered !== undefined) {
+        answered = Number(flags.answered);
+        if (!Number.isInteger(answered) || answered < 0) throw new BrainError('BAD_ANSWERED', `"${flags.answered}" is not a count.`, 'Use --answered with a whole number.');
+      }
+      return require('./center.cjs').build(where(), { week, artifacts, glance, answered, meetings, runs, sessions, tasks, meetingsReadAt: new Date().toTimeString().slice(0, 5), project: flags.project });
     }
-    return flags.artifact !== undefined ? require('./view.cjs').setArtifact(where(), flags.artifact, flags.project) : require('./view.cjs').view(where());
+    return flags.artifact !== undefined ? require('./view.cjs').setArtifact(where(), flags.artifact, flags.project, flags.slug) : require('./view.cjs').view(where());
   }
   if (command === 'around') {
     // Part of the map: with it switched off there is no such command, as in 0.4.0.
@@ -952,6 +1144,9 @@ function run(parsed, io) {
   }
   if (command === 'mirror') return mirrorCommand(where(), args, flags, env, cwd);
   if (command === 'notify') return notifyCommand(where(), args, flags, env);
+  if (command === 'apps') return appsCommand(where(), args, flags);
+  if (command === 'promises') return promisesCommand(where(), args, flags, { env, actor });
+  if (command === 'plan') return planCommand(where(), args, flags, env, cwd);
   if (command === 'todo') return todoCommand(where(), args, flags, cwd);
   if (command === 'note') return noteCommand(where(), args, flags, cwd);
   if (command === 'link') {

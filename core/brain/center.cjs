@@ -8,8 +8,8 @@
 //   output/brain-view.html                       a whole document, to open from disk
 //   .cogby/self/.gateway/command-center.html     the same page in the shape an artifact is published
 //                                                in (no doctype, head or body of its own)
-// The page has four tabs (today, tasks and notes, projects, the brain) and a basic view of each project
-// (#/project/<name>), all in the one file: one snapshot, one link, one store behind it. A project's
+// The page's left bar holds Home and Inbox, then Plan, Tasks and Notes, then Projects and Apps, with My
+// Cogby at its foot, and a basic view of each project (#/project/<name>), all in the one file: one snapshot, one link, one store behind it. A project's
 // dashboard is a page of its own, built from the same template when the person asks for one (`build`
 // with a project) and linked from the project's card and view.
 // The page never writes the brain. What a person presses on it reaches a session through the
@@ -151,13 +151,141 @@ function runOf(runs, task) {
   return { link, at: line(raw.at, 40), summary: line(raw.summary, 300) };
 }
 
+// ---- what My view says in its own words, made from the brain when the page is built ----------------
+
+const pad = (n) => String(n).padStart(2, '0');
+const dayOf = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+const addDays = (day, n) => { const d = new Date(`${day}T12:00:00`); d.setDate(d.getDate() + n); return dayOf(d); };
+const weekday = (day, long) => new Date(`${day}T12:00:00`).toLocaleDateString('en-GB', { weekday: long ? 'long' : 'short' });
+const count = (n, one, many) => `${n} ${n === 1 ? one : (many || `${one}s`)}`;
+const short = (text, max = 60) => { const s = line(text, 400); return s.length > max ? `${s.slice(0, max - 1).replace(/\s+\S*$/, '')}…` : s; };
+
+// A meeting of the week, as a session read it from the calendar for "what the week holds": its title and
+// when it starts (an ISO date and time, or a day and a clock time). Text only.
+function weekMeeting(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const title = line(raw.title, 80);
+  const start = typeof raw.start === 'string' ? raw.start.trim() : '';
+  const day = /^\d{4}-\d{2}-\d{2}/.test(start) ? (/T\d{2}:\d{2}/.test(start) && !isNaN(new Date(start)) ? dayOf(new Date(start)) : start.slice(0, 10)) : String(raw.day || '').slice(0, 10);
+  if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const at = span({ start: raw.start, time: raw.time }).start;
+  return { day, title, at, clock: at === null ? '' : `${pad(Math.floor(at / 60))}:${pad(at % 60)}` };
+}
+
+// What a week holds, Monday to Friday: its meetings (from the calendar when a session read the week,
+// today's from the day's own list, and the brain's meeting records for days gone by), what is due, and
+// what was promised to the owner. A day with more than three of a kind says how many.
+function holds(monday, parts) {
+  const days = [];
+  for (let i = 0; i < 5; i += 1) {
+    const day = addDays(monday, i);
+    const items = [];
+    const meets = parts.meetings.filter((one) => one.day === day).sort((a, b) => (a.at === null ? 1e4 : a.at) - (b.at === null ? 1e4 : b.at));
+    if (meets.length > 3) items.push({ k: 'm', text: count(meets.length, 'meeting') });
+    else meets.forEach((one) => items.push({ k: 'm', text: `${short(one.title, 44)}${one.clock ? ` · ${one.clock}` : ''}` }));
+    const due = parts.todos.filter((todo) => !todo.done && todo.due === day);
+    if (due.length > 2) items.push({ k: 'd', text: `${due.length} tasks due` });
+    else due.forEach((todo) => items.push({ k: 'd', text: short(todo.text, 44) }));
+    parts.promises.filter((one) => one.dir === 'in' && one.due === day).slice(0, 3).forEach((one) => items.push({ k: 'p', text: `${one.who ? `${one.who}: ` : ''}${short(one.what, 40)}` }));
+    days.push({ date: day, label: `${weekday(day)} ${Number(day.slice(8))}`, items });
+  }
+  return days;
+}
+
+// "Your day at a glance": one sentence and up to three lines, each with one place to go on the page.
+// Made here from what the brain holds, so it is never empty and never invented; a session that read the
+// day closely may hand over its own words (\`options.glance\`), kept only when they are for today.
+function glance(snapshot, data, options, now) {
+  const today = dayOf(now);
+  const at = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const own = options.glance;
+  if (own && typeof own === 'object' && line(own.text, 400) && (!own.day || String(own.day).slice(0, 10) === today)) {
+    const lines = (Array.isArray(own.lines) ? own.lines : []).map((one) => ({ text: line(one && one.text, 240), label: line(one && one.label, 30), href: typeof (one && one.href) === 'string' && /^#\/[a-z]+(\/[\w%.-]+)?$/.test(one.href) ? one.href : '' })).filter((one) => one.text).slice(0, 3);
+    return { at: line(own.at, 5) || at, text: line(own.text, 400), lines };
+  }
+  const waiting = snapshot.notifications.waiting || [];
+  const p1 = waiting.filter((one) => one.priority === 'high');
+  const todos = data.todos.filter((todo) => !todo.done && todo.due);
+  const late = todos.filter((todo) => todo.due < today).sort((a, b) => (a.due < b.due ? -1 : 1));
+  const dueToday = todos.filter((todo) => todo.due === today);
+  const meets = data.meetings;
+  const name = weekday(today, true);
+  const first = meets && meets.length ? meets.filter((one) => one.start !== null).sort((a, b) => a.start - b.start)[0] : null;
+  const day = !meets ? `It is ${name}.` : !meets.length ? `A quiet ${name}: nothing on your calendar.`
+    : `${count(meets.length, 'meeting')} this ${name}${first ? `, the first at ${pad(Math.floor(first.start / 60))}:${pad(first.start % 60)}` : ''}.`;
+  const lines = [];
+  const owedLate = data.promises.filter((one) => one.dir === 'in' && one.late);
+  const mineSoon = data.promises.filter((one) => one.dir === 'out' && one.due && one.due <= addDays(today, 2));
+  if (p1.length) lines.push({ text: p1.length === 1 ? `P1: ${short(p1[0].title, 110)}.` : `${p1.length} things are P1. The oldest: ${short(p1.slice().sort((a, b) => (b.days_old || 0) - (a.days_old || 0))[0].title, 90)}.`, label: 'Open it', href: '#/inbox' });
+  if (owedLate.length) { const one = owedLate[0]; lines.push({ text: `${one.who || 'Someone'} is ${count(one.days_late || 1, 'day')} late on: ${short(one.what, 90)}.`, label: one.who ? `Nudge ${short(one.who, 16)}` : 'Open it', href: '#/inbox' }); }
+  if (mineSoon.length) { const one = mineSoon[0]; lines.push({ text: `You promised${one.who ? ` ${one.who}` : ''}: ${short(one.what, 90)}${one.due < today ? ', and it is late' : one.due === today ? ', due today' : `, due ${weekday(one.due, true)}`}.`, label: 'Open it', href: '#/inbox' }); }
+  if (late.length) lines.push({ text: `${count(late.length, 'task is', 'tasks are')} past due. The oldest: ${short(late[0].text, 90)}.`, label: 'See tasks', href: '#/todos' });
+  else if (dueToday.length) lines.push({ text: `${count(dueToday.length, 'task is', 'tasks are')} due today: ${short(dueToday[0].text, 90)}${dueToday.length > 1 ? ', and more' : ''}.`, label: 'See tasks', href: '#/todos' });
+  const worth = lines.length;
+  const text = `${day} ${!worth ? 'Nothing needs you right now.' : worth === 1 ? 'One thing is worth a look.' : `${worth > 3 ? 'A few' : worth === 2 ? 'Two' : 'Three'} things are worth a look.`}`;
+  return { at, text, lines: lines.slice(0, 3) };
+}
+
+// A page of the owner's in Claude, as a session listed them for "+ Add an app": a name and an https
+// link. Text only; anything else is left out.
+const CATALOG_MAX = 300;
+function catalogEntry(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = line(raw.name || raw.title, 120);
+  const url = https(typeof raw.url === 'string' ? raw.url.trim() : '');
+  if (!name || !url) return null;
+  const date = String(raw.date || raw.updated || '').slice(0, 10);
+  return { name, url, kind: line(raw.kind, 30) || 'claude page', date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '' };
+}
+
 function pageData(snapshot, options = {}) {
   const given = options.meetings;
   if (given !== undefined && given !== null && !Array.isArray(given)) throw new BrainError('BAD_MEETINGS', 'Meetings are a list.', 'Pass a JSON array of { id, title, time, people, url }.');
+  const data = basics(snapshot, options, given);
+  // A project's own dashboard page shows that project only: none of what follows is on it.
+  if (options.project) return data;
+  const now = snapshot.generated_at ? new Date(snapshot.generated_at) : new Date();
+  const today = dayOf(now);
+  // The open promises: the brain's commitments, who owes whom and by when (core/brain/promises.cjs).
+  data.promises = (snapshot.promises || []).map((one) => ({ id: line(one.id, 200), dir: one.dir === 'out' ? 'out' : 'in', who: line(one.who, 60), what: line(one.what, 300), due: /^\d{4}-\d{2}-\d{2}$/.test(one.due || '') ? one.due : '', source: line(one.source, 120), page: line(one.page, 200), page_title: line(one.page_title, 120), late: !!one.late, days_late: one.days_late || 0 }));
+  // What the owner opened and tagged on the page, as the brain keeps it (core/brain/viewstate.cjs).
+  const kept = snapshot.page_state || {};
+  data.state = { seen: kept.seen || [], labels: kept.labels || [], labelled: kept.labelled || {} };
+  // The links the owner keeps as Apps, and their pages in Claude to pick more from when a session
+  // listed them for this page (\`options.artifacts\`): null says they were not listed.
+  const apps = snapshot.apps || {};
+  data.apps = { items: apps.items || [], tags: apps.tags || [], catalog: Array.isArray(options.artifacts) ? options.artifacts.map(catalogEntry).filter(Boolean).slice(0, CATALOG_MAX) : null };
+  // The week's plan (core/brain/plan.cjs), and what each of its three weeks holds day by day.
+  if (snapshot.plan) {
+    const week = (Array.isArray(options.week) ? options.week : []).map(weekMeeting).filter(Boolean);
+    const seen = new Set(week.map((one) => `${one.day}|${one.title.toLowerCase()}`));
+    // Today's own meetings stand in when the week was not read; the brain's records fill the days gone by.
+    const todays = (data.meetings || []).map((one) => ({ day: today, title: one.title, at: one.start, clock: one.start === null || one.start === undefined ? '' : `${pad(Math.floor(one.start / 60))}:${pad(one.start % 60)}` }));
+    // A record's title often ends on its date: the day's box says the day already.
+    const records = (snapshot.held || []).filter((one) => one.date < today).map((one) => ({ day: one.date, title: line(String(one.title || '').replace(/[,\s]+\d{4}-\d{2}-\d{2}\s*$/, ''), 80), at: null, clock: '' }));
+    const meetings = week.slice();
+    todays.concat(records).forEach((one) => { const key = `${one.day}|${one.title.toLowerCase()}`; if (!seen.has(key)) { seen.add(key); meetings.push(one); } });
+    const parts = { meetings, todos: data.todos, promises: data.promises };
+    const of = (one) => (one && one.week ? holds(one.week, parts) : []);
+    data.plan = { ...snapshot.plan, holds: { this: of(snapshot.plan.this), next: of(snapshot.plan.next), last: of(snapshot.plan.last) } };
+  } else data.plan = null;
+  data.glance = glance(snapshot, data, options, now);
+  // "Since yesterday": what left the inbox, what became P1, and the routines that missed their run.
+  const since = snapshot.notifications.since || {};
+  data.since = { cleared: since.cleared || 0, answered: Number.isInteger(options.answered) && options.answered > 0 ? Math.min(options.answered, since.cleared || 0) : 0, new_p1: since.new_p1 || 0, missed: data.routine_runs.filter((one) => one.state === 'overdue').length };
+  return data;
+}
+
+// What a routine does, as a sentence: its own words when its page gives a sentence, else the skill it runs.
+const does = (runs) => { const text = line(runs, 300); return !text ? '' : text.split(/s+/).length > 3 ? text : `runs its ${text.replace(/,.*/, '')}`; };
+
+function basics(snapshot, options, given) {
   return {
     // Set on a project's own dashboard page: the folder name of the one project it shows.
     only: options.project || '',
     generated_at: snapshot.generated_at, owner: line(options.owner, 60),
+    // Where the page is published, and its own id there: the prompt it hands to a chat names them.
+    artifact: { url: https(snapshot.artifact || ''), slug: line(snapshot.artifact_slug, 64) },
     // Which Cogby made the page, from its plugin.json, shown as written at the page's foot.
     version: require('../lib/version.cjs').pluginVersion(),
     // How much the brain holds (`unconfirmed`: what an agent wrote that the owner has not confirmed, one
@@ -174,7 +302,10 @@ function pageData(snapshot, options = {}) {
       const ran = runOf(options.runs, routine.scheduled_as);
       return {
         title: line(routine.title, 80), runs: line(routine.runs, 120), rhythm: line(routine.rhythm, 60), scheduled: !!routine.scheduled, scheduled_as: line(routine.scheduled_as, 80),
-        state: routine.state, days_overdue: routine.days_overdue || 0,
+        state: routine.state, days_overdue: routine.days_overdue || 0, next_due: routine.next_due || '', due_time: line(routine.due_time, 10),
+        // In the routine's own words: what it does (a full sentence of its page, or the skill it runs), why
+        // it exists, and what is wrong with it when something is.
+        does: does(routine.runs), why: line(routine.why, 400), problem: routine.problem ? line(routine.problem.text || routine.problem, 300) : '',
         last_date: routine.last_run ? routine.last_run.date : '', last_result: routine.last_run ? line(routine.last_run.result, 700) : '',
         history: (routine.history || []).map((one) => ({ date: one.date, source: line(one.source, 160), result: line(one.result, 700) })),
         chat: ran ? ran.link : '', chat_at: ran ? ran.at : '', chat_summary: ran ? ran.summary : '',

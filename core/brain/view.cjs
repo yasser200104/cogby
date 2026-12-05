@@ -99,6 +99,16 @@ function view(brain, options = {}) {
   const notifications = require('./notify.cjs').forView(brain, now);
   // The owner's own lists: open to-dos, what was ticked today, and the newest notes (core/brain/todo.cjs).
   const lists = require('./todo.cjs').forView(brain, now);
+  // What My view shows beside them: the open promises (the brain's commitments), what the owner
+  // opened and tagged on the page, the links they keep as Apps, the week's plan and the meetings
+  // held lately. Each is read on its own, before the index is opened: a part that cannot be read
+  // is left empty on the page, and the rest is still shown.
+  const part = (read, empty) => { try { return read(); } catch (error) { return empty; } };
+  const promises = part(() => require('./promises.cjs').forView(brain, now), []);
+  const pageState = part(() => require('./viewstate.cjs').forView(brain), { seen: [], labels: [], labelled: {} });
+  const apps = part(() => require('./apps.cjs').forView(brain), { items: [], tags: [] });
+  const plan = part(() => require('./plan.cjs').forView(brain, now), null);
+  const held = part(() => require('./meetings.cjs').list(brain, { limit: 60 }).meetings.map((one) => ({ date: one.date, title: one.title })), []);
   return brainLib.withIndex(brain, (db, stats) => {
     // The newest lines of a project's page: the first few are where work stopped, the rest its dashboard's timeline.
     // Not the records of a command (a folder linked): they are not where work stopped.
@@ -156,8 +166,12 @@ function view(brain, options = {}) {
       decisions: require('./decisions.cjs').forView(db, today),
       // The owner's routines that are due, and how far Cogby goes on its own about them (core/brain/routines.cjs).
       routines: require('./routines.cjs').forView(db, brain, now),
+      promises, page_state: pageState, apps, plan, held,
       // Where the page was last published, when it was: the skill updates that one, never a new one.
       artifact: local.view && typeof local.view.artifact === 'string' ? local.view.artifact : null,
+      // The published page's own id, when the session that published it recorded one: a chat needs it
+      // to write an item's progress into the page's store.
+      artifact_slug: local.view && typeof local.view.slug === 'string' ? local.view.slug : '',
       // Where a project's own dashboard page was published, for the projects that have one: folder name to link.
       dashboards: dashboards(local),
       // Whether the page is made without being asked for: after onboarding and at each wrap-up. On unless
@@ -204,7 +218,7 @@ const dashboards = (local) => Object.fromEntries(Object.entries((local.view && l
 
 // Records where the view page was published, on this machine only. With a project, where that
 // project's own dashboard page was.
-function setArtifact(brain, url, project) {
+function setArtifact(brain, url, project, slug) {
   const given = String(url || '').trim();
   const text = given === 'none' ? '' : given;
   if (text && !/^https:\/\/\S+$/.test(text)) throw new brainLib.BrainError('BAD_URL', `"${text}" is not an https link.`, 'Pass the artifact link as it was given back, or "none" to forget it.');
@@ -216,7 +230,12 @@ function setArtifact(brain, url, project) {
     const all = { ...dashboards(local) };
     if (text) all[name] = text; else delete all[name];
     if (Object.keys(all).length) view.dashboards = all; else delete view.dashboards;
-  } else if (text) { view.artifact = text; view.set = new Date().toISOString(); } else { delete view.artifact; delete view.set; }
+  } else if (text) {
+    view.artifact = text; view.set = new Date().toISOString();
+    const id = String(slug || '').trim(); const was = (local.view || {}).artifact;
+    if (id && !/^[A-Za-z0-9-]{8,64}$/.test(id)) throw new brainLib.BrainError('BAD_SLUG', `"${id}" is not a page id.`, 'Pass the id the publish gave back, letters, digits and dashes only.');
+    if (id) view.slug = id; else if (was !== text) delete view.slug;   // another page: the old id is not its id
+  } else { delete view.artifact; delete view.set; delete view.slug; }
   if (Object.keys(view).length) local.view = view; else delete local.view;
   brainLib.writeLocal(brain, local);
   return { artifact: text || null, ...(name ? { project: name } : {}) };

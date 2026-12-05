@@ -205,7 +205,9 @@ test('the Brain tab lists the sources, the owner\'s own apart from the built-in 
   // No Send bar: each choice is written to the page's store as a send of its own when it is pressed.
   assert.doesNotMatch(html, /Send my answers|id="tray"/);
   assert.match(html, /db\.collection\('sends'\)\.add\(doc\)/);
-  assert.match(html, /<button class="btn small accent" id="copy" type="button" hidden>Copy prompt<\/button>/, 'every page offers one Copy prompt at the top');
+  // Copy prompt is Cogby in the top corner (owner, 2026-12-05): asleep until something is ready for Claude.
+  assert.match(html, /<div class="bd asleep" id="buddy" role="status"><\/div>/, 'every page offers one Copy prompt, as Cogby in the top corner');
+  assert.match(html, /function copyAll\(\) \{/);
   assert.doesNotMatch(html, /suggested: true/, 'Cogby\'s suggested answer is never chosen for the owner');
   assert.doesNotMatch(html, /(Send to|Copy for) Cogby/);
   // What the owner's review took off the page.
@@ -245,10 +247,12 @@ test('the command center\'s "Needs you" gets the routines that are due; the page
   // press shows as pressed, and the header carries Copy prompt with how many things it holds.
   assert.match(html, /function sentMark\(\) \{ return null; \}/);
   assert.doesNotMatch(html, /tag\('sent'|tag\('sending'/);
-  assert.ok(html.includes('copy.dataset.label = \'Copy prompt · \' + n;'), 'the header counts what Copy prompt carries');
+  assert.ok(html.includes('el(\'b\', null, plural(n, \'thing\') + \' ready for Claude\')'), 'Cogby in the corner counts what Copy prompt carries');
   // Every active routine reaches the page with its last five runs, so a routine opens on what it found.
   assert.deepEqual(data.routine_runs, [{
     title: 'Weekly review', runs: 'check-in, weekly', rhythm: 'weekly on friday', scheduled: false, scheduled_as: '', state: 'overdue', days_overdue: data.routines[0].days_overdue,
+    // When it is next due, and in its own words what it does, why, and what is wrong with it.
+    next_due: data.routine_runs[0].next_due, due_time: '', does: 'runs its check-in', why: '', problem: data.routine_runs[0].problem,
     last_date: '2020-01-10', last_result: 'r', history: [{ date: '2020-01-10', source: 's', result: 'r' }], chat: '', chat_at: '', chat_summary: '',
   }]);
 });
@@ -318,10 +322,15 @@ test('a project dashboard is a page of its own, linked from the command center o
   assert.equal(after.data.artifact, null, 'the command center\'s own link is a different one');
 
   const html = fs.readFileSync(after.data.publish, 'utf8');
-  assert.match(html, /views\.notes = views\.todos;/, 'notes share one tab with the to-dos, and their old address still works');
-  assert.match(html, /\[\['today', 'Inbox', needsCount\(\), true\], \['todos', 'Tasks', dueTodos\(\)\.length, true\], \['sessions', 'Sessions', sessionsIn\('working'\)\.length, false\], \['projects', 'Projects', projects\.length, false\]\]/, 'the tabs are Inbox, Tasks, Sessions and Projects (owner, 2026-11-25)');
-  assert.match(html, /<a class="btn small quiet" id="mycogby" href="#\/cogby">My Cogby<\/a>/, 'routines, skills and sources are one link in the corner');
-  assert.match(html, /views\.routines = views\.brain = views\.cogby; views\.inbox = views\.today;/, 'the old addresses still open the right view');
+  // The left bar (owner, 2026-12-05): Home and Inbox, then Work (Plan, Tasks, Notes), then Library (Projects,
+  // Apps), My Cogby at its foot. Notes and Apps are tabs of their own; Sessions is no tab any more.
+  assert.ok(html.includes("put(tabs, tab('today', 'Home', p1List().length, true), tab('inbox', 'Inbox', unread, unread > 0),"), 'the bar opens on Home and Inbox');
+  assert.ok(html.includes("el('div', 'navh', 'Work'), tab('plan', 'Plan', prioOpen(), false), tab('todos', 'Tasks', dueTodos().length, true), tab('notes', 'Notes', 0, false, 'far'),"), 'Work holds Plan, Tasks and Notes');
+  assert.ok(html.includes("el('div', 'navh', 'Library'), tab('projects', 'Projects', projects.length, false, 'far'), tab('apps', 'Apps', 0, false, 'far'));"), 'Library holds Projects and Apps');
+  assert.ok(html.includes("var mc = link('#/cogby', 'tmine far', ''); mc.appendChild(smiling('ni'));"), 'My Cogby is the last link of the bar, with Cogby smiling');
+  for (const view of ['today', 'inbox', 'plan', 'todos', 'notes', 'apps', 'cogby', 'projects', 'project']) assert.ok(html.includes(`views.${view} = function (view`), `the page has no ${view} view`);
+  assert.doesNotMatch(html, /views\.sessions|'Sessions'/, 'Sessions is not a tab');
+  assert.ok(html.includes("var OLD_ROUTES = { priorities: 'plan', sessions: 'today', routines: 'cogby', brain: 'cogby' };"), 'the old addresses still open the right view');
   // No page Cogby builds asks the network for anything: no font, no stylesheet, no script, no image.
   for (const file of [after.data.publish, after.data.file, own.data.publish, own.data.file]) {
     assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /<link\b|@import|@font-face|fonts\.googleapis|fonts\.gstatic|<script[^>]*\bsrc=|<img\b|url\(\s*['"]?https?:/i, `${path.basename(file)} loads something`);
@@ -345,40 +354,39 @@ test('the Projects tab lists projects as the old Console did: status and parent 
   assert.deepEqual([listed.status, listed.parent, listed.files.count, listed.files.items[0].path], ['on-hold', 'platform', 1, 'output/quote.md'], 'the card itself is not one of its files');
   assert.doesNotMatch(JSON.stringify(listed.files), /[A-Za-z]:[\\/]|\/Users\/|\\\\/, 'a file is named inside its folder, never where the brain sits');
   assert.match(html, /\['__open', 'Anything not done'\]/, 'the Console\'s status chips, "Anything not done" first');
-  // The Tasks tab is the Console's tasks view. Today keeps the inbox, with a line under it to ask Cogby for
-  // something, and today's tasks just below (owner, 2026-11-24: "I like inbox... tasks can stay where they
-  // were"). The inbox has two categories: what waits for the owner, and the routines' latest results.
+  // Tasks has a tab of its own, today first. Home keeps what is P1 with today's tasks just below. The inbox
+  // (owner, 2026-12-05) has three groups: promises, what needs the owner, and what is only to read.
   assert.match(html, /function tasksBoard\(\)/);
-  assert.match(html, /var inbox = section\(1, 'Inbox · ' \+ total\);/);
-  // One list (owner, 2026-11-25: routines have "the same design as Inbox, just a tag to say Routine").
-  assert.ok(html.includes("var rows = high.map(function (n) { return notifRow(n); }).concat(chats.map(function (x) { return sessionRow(x, { tagged: true }); }), rest.map(function (n) { return notifRow(n); }), results.map(resultRow));"), 'ranked: what is marked high, the chats that wait, the rest, then the routines\' results');
+  assert.ok(html.includes("var groups = [['prom', 'Promises', E.prom.filter(shown)], ['need', 'Needs you', E.need.filter(shown)], ['fyi', 'FYI', E.fyi.filter(shown)]];"), 'the inbox has three groups: promises, what needs the owner, what is only to read');
+  // A routine's result is a row of the list like any other (owner, 2026-11-25: "just a tag to say Routine").
+  assert.ok(html.includes("var rank = function (e) { return e.p1 ? 0 : e.n.options.length ? 1 : 2; };"), 'in Needs you: P1 first, then what waits for an answer, then what waits for a yes');
   assert.doesNotMatch(html, /ghead\('Routine results'|ghead\('Waiting for you'/, 'the inbox is one list, with no category heads');
   assert.ok(html.includes("return put(el('div', 'row notif'), put(el('div', 'line'), dot(late ? 'var(--st-needs)' : 'var(--st-scheduled)'), tag('Routine'), put(el('div', 'main'), open, meta), put(el('div', 'acts'), run, clear)));"), 'a routine result is an inbox row, tagged Routine');
-  assert.ok(html.includes('inbox.appendChild(card(rows));'));
+  assert.ok(html.includes("g[2].forEach(function (e) { list.appendChild(inboxRow(e)); });"));
   assert.doesNotMatch(html, /Ask Cogby to do something|function askCompose/, 'the inbox has no line to ask Cogby for things (owner, 2026-11-25)');
-  // Sessions: the owner's open chats by who has to act next, and one line on the inbox that opens them.
-  assert.match(html, /views\.sessions = function \(view\)/);
+  // Chats: no tab of their own any more (owner, 2026-12-05); a project still lists the chats on it.
+  assert.doesNotMatch(html, /views\.sessions = function/, 'Sessions is no tab (owner, 2026-12-05); a project still lists its chats');
   assert.ok(html.includes("[['needs', 'Needs you', '--st-needs'], ['working', 'Working', '--st-accent'], ['finished', 'Finished, not yet seen', '--st-running']"));
-  assert.ok(html.includes("link('#/sessions', 'sstrip',"));
+  assert.match(html, /function sessionRow\(x, how\) \{/);
   // A task is handed to Cogby, or to a chat with Claude, from its own window; its notes are its details.
   assert.ok(html.includes("[['', 'Me'], ['cogby', 'Cogby']].forEach"), 'a task is assigned to me or to Cogby');
   assert.ok(html.includes("if ((d.by || '') !== (t.by || '')) c.by = d.by || 'me';"));
   assert.ok(html.includes("el('span', 'kicker', 'Cogby\\'s plan')"), 'Cogby\'s plan shows on the task');
   assert.ok(html.includes("hand = el('button', 'btn', 'Hand to Claude');"));
-  assert.ok(html.includes("var top = title('Tasks'); top.style.marginBottom = '24px';"));
-  assert.ok(html.includes("section(4, 'Quick notes · ' + noteList().length, 'turn one into a task, or remove it')"), 'quick notes sit under the tasks');
-  assert.match(html, /left\.appendChild\(inbox\);\s+\/\/ 2\. Just below: today's tasks[^\n]*\n\s+left\.appendChild\(todayTasks\(\)\);/);
+  assert.ok(html.includes("view.appendChild(title('Tasks'));"));
+  assert.ok(html.includes("view.appendChild(title('Notes'));") && html.includes("btn('Make it a task', 'btn accent', 'task',"), 'notes have a tab of their own, and a note becomes a task');
+  assert.match(html, /left\.appendChild\(p1box\);\s+left\.appendChild\(todayTasks\(\)\);/, 'Home: what is P1, then today\'s tasks');
   // Clear takes a notification off at once, and leaves after a few seconds while Undo is offered.
   assert.ok(html.includes('if (away) made.hold = Date.now() + UNDO_MS;'));
   assert.ok(html.includes('if (a.sending || a.failed || (a.hold && Date.now() < a.hold)) return;'), 'nothing leaves before its Undo is over');
-  assert.match(html, /var older = live\.filter\(old\);\s+var waiting = live\.filter/, 'what was cleared or put off is gone from the inbox');
+  assert.ok(html.includes("liveOnly(notes.waiting).forEach(function (n) {"), 'what was cleared or put off is gone from the inbox');
   // Routines live in My Cogby, with the skills and the sources (owner, 2026-11-25): each opens on what
   // it found and the chat that ran it; a new routine, a change or Run it now goes into Copy prompt.
   assert.match(html, /views\.cogby = function \(view\)/);
-  assert.ok(html.includes("section(0, 'Routines · ' + routineRuns.length, 'open one to see what it found')"));
+  assert.ok(html.includes("['routines', 'Routines · ' + routineRuns.length + (late ? ' · ' + late + ' to check' : '')]"), 'My Cogby has three tabs: routines, skills, sources');
   assert.ok(html.includes("'Skills · ' + skills.length"));
   assert.match(html, /b\.addEventListener\('click', function \(\) \{ showRoutine\(i\); \}\);/, 'a routine opens');
-  assert.ok(html.includes('\'Open the chat that ran it\''), 'and links to the chat that ran it');
+  assert.ok(html.includes("outside(link(r.chat, 'btn', 'Open the chat'))"), 'and links to the chat that ran it');
   assert.ok(html.includes('addRequest(\'Run my routine "\' + r.title + \'" now, then record the run in Cogby.\''), 'Run it now goes into Copy prompt');
   assert.ok(html.includes('addRequest(\'Set up a new routine for me: \' + text'), 'so does a new routine');
   // A project's page opens on where it stands (owner, 2026-11-23): Now and Next from its card, where work
@@ -417,25 +425,25 @@ test('a notification opens on the page and can be acted on: its answers, Copy pr
   // It opens the way a to-do does, with everything it carries and every way to answer it.
   assert.match(html, /function drawNotif\(\)/, 'a notification opens in a panel over the page');
   assert.match(html, /open\.addEventListener\('click', function \(\) \{ showNotif\(n\.id\); \}\);/, 'its title opens it');
-  for (const part of ['\'What Cogby suggests\'', '\'If nothing is done\'', '\'Your answer\'', '\'Or in your own words\'']) assert.ok(html.includes(part), `the opened notification has no ${part}`);
+  for (const part of ['\'Cogby suggests\'', '\'If nothing is done\'', '\'Add a comment\'']) assert.ok(html.includes(part), `the opened notification has no ${part}`);
   assert.match(html, /commentable\('notification', n\.id, n\.title, \{ say: REPLY/, 'the owner\'s own words leave as a comment on it');
   // The answer Cogby already thought of is on the row, with one press to take it (owner, 2026-11-24).
   assert.match(html, /var sug = suggestion\(n\);\s+if \(sug\) row\.appendChild\(sug\);/);
   assert.ok(html.includes('el(\'span\', \'kicker\', \'Cogby suggests\')'));
   assert.ok(html.includes('choice(n.id, n.title, \'Yes, do that\', \'do\', \'chip\')'), 'one press takes the suggestion');
-  // The page cannot start Claude: what is pressed is saved, and one Copy prompt at the top hands all of it
-  // over, asking for a session of its own (owner, 2026-11-24: "my copy prompt tells the AI ... create a
-  // subsession to handle this").
-  assert.ok(html.includes('Start a new session for this and let it handle everything below on its own, end to end'));
+  // The page cannot start Claude: what is pressed is saved, and one Copy prompt hands all of it over. The
+  // chat it is pasted into becomes the main chat, with a session of its own for each piece of real work
+  // (owner, 2026-12-04).
+  assert.ok(html.includes("Make this chat the main one for the items below. Do the quick ones here first. Give each one that needs real work its own session, nested under this chat"), 'the prompt makes the chat it is pasted into the main chat');
   assert.ok(html.includes('out.push(\'Cogby asked \' + name + \'. My answer: \' + quote(a.option) + \'. Carry it out.\');'), 'the prompt carries the answer pressed on the page');
   assert.ok(html.includes('if (kind === \'request\') out.push(\'Do this for me: \' + text);'), 'and what was asked under the inbox');
   assert.ok(html.includes('choice(id, m.title, \'Prepare me\', \'prepare\', \'btn\')'), 'Prepare me is saved like any press and goes into the prompt');
   assert.ok(html.includes('if (copyOld(text)) { done(); return; }'), 'the copy works in a frame with no clipboard permission');
   assert.ok(html.includes('function promptBox(text)'), 'and shows the prompt to copy by hand when nothing else works');
-  // Older than two weeks: folded under "Older" with its count, never dropped. What is marked high stays in sight.
-  assert.match(html, /var OLD_DAYS = 14;/);
-  assert.match(html, /n\.priority !== 'high' && n\.days_old != null && n\.days_old > OLD_DAYS/);
-  assert.match(html, /el\('span', 'slug', 'Older'\)/);
+  // Unread first (owner, 2026-12-05): the inbox opens on what was not opened yet, and opening a row reads it.
+  assert.ok(html.includes("var inboxMode = 'unread';"), 'the inbox opens on what is unread');
+  assert.ok(html.includes("inboxSel = e.key; inboxOpen = true; promiseDraft = ''; markSeen(e.skey); render();"), 'a row that is opened counts as read');
+  assert.ok(html.includes("pending.changes.push({ kind: 'seen', key: key, at: new Date().toISOString(), saved: false }); flush(); keep();"), 'and that reaches the brain as a change');
   const later = require('../core/brain/notify.cjs').forView(box.brain, new Date(Date.now() + 20 * 86400000));
   assert.deepEqual(later.waiting.map((n) => n.days_old), [20, 20], 'an old one is still in the list the page gets');
   assert.doesNotMatch(html.replace(/<script type="application\/json"[\s\S]*?<\/script>/, ''), /[—–]/, 'a long dash on the page');
@@ -613,10 +621,10 @@ test('the 25 Nov notes: chats by project that open, a status changed from the pa
   // The page: a status menu on a project's view, saved as a change a session applies.
   assert.ok(html.includes("top.appendChild(put(el('div', 'pfacts'), statusPicker(p),"), 'a project\'s status is a menu on its view');
   assert.ok(html.includes("change({ kind: 'project-status', project: p.name, status: pick.value });"));
-  assert.ok(html.includes("['id', 'client_id', 'text', 'due', 'project', 'body', 'by', 'status'].forEach"), 'the store keeps the status, and who a task is for');
+  assert.ok(html.includes("['id', 'client_id', 'text', 'due', 'project', 'body', 'by', 'status', 'key', 'tag', 'week', 'items', 'level', 'n', 'name', 'url', 'app_kind', 'group'].forEach"), 'the store keeps the status, who a task is for, and what the other tabs send');
   // Chats: grouped by project first, and a chat's title opens it on the page.
-  assert.ok(html.includes("var sby = 'project';"), 'Sessions open grouped by project');
-  assert.ok(html.includes("[['project', 'By project'], ['state', 'By who acts next']]"));
+  assert.doesNotMatch(html, /var sby = /, 'chats have no tab of their own');
+  assert.ok(html.includes("'Chats on it · ' + chatsHere.length"), 'a project lists its chats');
   assert.ok(html.includes("open.addEventListener('click', function () { showSession(x); });"), 'a chat\'s title opens it');
   assert.match(html, /function showSession\(x\) \{/);
 });
@@ -681,9 +689,10 @@ test('a to-do handed to Cogby keeps who it is for and its plan; the chats, the s
 test('Copy prompt names a to-do or a note made on the page by its words, never by the page\'s own key', () => {
   const html = fs.readFileSync(require('../core/brain/center.cjs').TEMPLATE, 'utf8');
   const grab = (name) => new RegExp(`\\n  var ${name} = function [^\\n]*`).exec(html)[0];
-  const source = `${['quote', 'flat', 'notifById', 'meetById', 'todoById'].map(grab).join('')}${/\n  function handoffItems\(\) \{[\s\S]*?\n  \}/.exec(html)[0]}\nreturn handoffItems();`;
+  const source = `${['quote', 'flat', 'notifById', 'meetById', 'todoById'].map(grab).join('')}${/\n  function handoffList\(\) \{[\s\S]*?\n  \}/.exec(html)[0]}${/\n  function handoffItems\(\) \{[^\n]*/.exec(html)[0]}\nreturn handoffItems();`;
+  // As on a file opened from disk, where there is no store: every change is named in the prompt.
   // eslint-disable-next-line no-new-func
-  const items = (changes, todos) => new Function('pending', 'notes', 'meetings', 'baseTodos', source)({ actions: {}, sent: {}, comments: {}, sentComments: {}, changes }, { waiting: [] }, [], todos || []);
+  const items = (changes, todos) => new Function('pending', 'notes', 'meetings', 'baseTodos', 'db', 'data', source)({ actions: {}, sent: {}, comments: {}, sentComments: {}, copied: {}, changes }, { waiting: [] }, [], todos || [], null, {});
   assert.deepEqual(items([
     { kind: 'todo-add', client_id: 'page-1', text: 'Call the port', due: '2026-12-01' },
     { kind: 'todo-done', client_id: 'page-1' },
