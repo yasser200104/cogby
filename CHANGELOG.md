@@ -2,6 +2,17 @@
 
 What changed in each version of the Cogby plugin, newest first.
 
+## 0.6.1 (2026-12-07)
+
+A refresh of My view sends your information, not the page.
+
+- **My view in two files.** The published page no longer carries your information inside it: it
+  reads a small file beside it. A refresh sends that file alone, about half the size, and the page
+  itself is sent again only when its design changes (a new Cogby).
+- **Cogby remembers which page is published**, so it knows when the information alone is enough:
+  `cogby view artifact <url> --page <built>:<served>`.
+- The page opened as a file from your computer is unchanged: it still carries its information.
+
 ## 0.6.0 (2026-12-05)
 
 My view, redesigned with its owner: a page you answer from, not a report you read.

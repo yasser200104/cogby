@@ -172,6 +172,8 @@ function view(brain, options = {}) {
       // The published page's own id, when the session that published it recorded one: a chat needs it
       // to write an item's progress into the page's store.
       artifact_slug: local.view && typeof local.view.slug === 'string' ? local.view.slug : '',
+      // The page file last published there (see setArtifact).
+      artifact_page: local.view && local.view.page && typeof local.view.page.built === 'string' ? local.view.page : null,
       // Where a project's own dashboard page was published, for the projects that have one: folder name to link.
       dashboards: dashboards(local),
       // Whether the page is made without being asked for: after onboarding and at each wrap-up. On unless
@@ -218,7 +220,7 @@ const dashboards = (local) => Object.fromEntries(Object.entries((local.view && l
 
 // Records where the view page was published, on this machine only. With a project, where that
 // project's own dashboard page was.
-function setArtifact(brain, url, project, slug) {
+function setArtifact(brain, url, project, slug, page) {
   const given = String(url || '').trim();
   const text = given === 'none' ? '' : given;
   if (text && !/^https:\/\/\S+$/.test(text)) throw new brainLib.BrainError('BAD_URL', `"${text}" is not an https link.`, 'Pass the artifact link as it was given back, or "none" to forget it.');
@@ -235,7 +237,12 @@ function setArtifact(brain, url, project, slug) {
     const id = String(slug || '').trim(); const was = (local.view || {}).artifact;
     if (id && !/^[A-Za-z0-9-]{8,64}$/.test(id)) throw new brainLib.BrainError('BAD_SLUG', `"${id}" is not a page id.`, 'Pass the id the publish gave back, letters, digits and dashes only.');
     if (id) view.slug = id; else if (was !== text) delete view.slug;   // another page: the old id is not its id
-  } else { delete view.artifact; delete view.set; delete view.slug; }
+    // The page file last published there, as built and as the artifact serves it ("<built>:<served>"
+    // sha256): while both still hold, a refresh sends the information file alone.
+    const pair = String(page || '').trim();
+    if (pair && !/^[0-9a-f]{64}:[0-9a-f]{64}$/.test(pair)) throw new brainLib.BrainError('BAD_PAGE', `"${pair}" is not a page's two sha256.`, 'Pass "<shell_sha256 of the build>:<sha256 of the artifact\'s index.html>".');
+    if (pair) view.page = { built: pair.slice(0, 64), served: pair.slice(65) }; else if (was !== text) delete view.page;
+  } else { delete view.artifact; delete view.set; delete view.slug; delete view.page; }
   if (Object.keys(view).length) local.view = view; else delete local.view;
   brainLib.writeLocal(brain, local);
   return { artifact: text || null, ...(name ? { project: name } : {}) };

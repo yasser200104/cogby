@@ -24,6 +24,10 @@ const TEMPLATE = path.join(__dirname, '..', 'templates', 'command-center.html');
 const SLOT = '__COGBY_DATA__';
 const LOCAL = ['output', 'brain-view.html'];
 const PUBLISHED = ['.cogby', 'self', '.gateway', 'command-center.html'];
+// The same page in two files: the page with no information in it, and its information beside it.
+const DATA_FILE = 'data.json';
+const SHELL = ['.cogby', 'self', '.gateway', 'my-view', 'index.html'];
+const DATA = ['.cogby', 'self', '.gateway', 'my-view', DATA_FILE];
 const MEETINGS_MAX = 20;
 const https = (value) => (typeof value === 'string' && /^https:\/\/[^\s"'<>]+$/.test(value) ? value : '');
 
@@ -357,8 +361,19 @@ function render(data, published = data, title = '') {
   if (template.split(SLOT).length !== 2) throw new BrainError('BAD_TEMPLATE', 'The command center template has no single data slot.', '');
   const fill = (what) => template.replace(SLOT, () => embed(what));
   const page = fill(published);
+  // The page as it is published once per design: no information in it, only the name of the file
+  // beside it. A refresh then sends that file alone, and the page itself is left as it is.
+  const shell = fill({ data_file: DATA_FILE });
   const whole = `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n</head>\n<body>\n${fill(data)}</body>\n</html>\n`;
-  return { page, whole };
+  return { page, whole, shell, data: JSON.stringify(published) };
+}
+
+// `page_on_artifact`: the sha256 the artifact serves this very page under, when it was published there
+// and recorded (`cogby view artifact <url> --page <built>:<served>`); empty when it was not, or the page
+// changed since (a new Cogby). The artifact rewrites a page a little, so the two sha256 differ.
+function twoFiles(put, shell, data, published) {
+  const sha = require('crypto').createHash('sha256').update(shell).digest('hex');
+  return { shell: put(SHELL, shell), data: put(DATA, data), shell_sha256: sha, page_on_artifact: published && published.built === sha ? String(published.served || '') : '' };
 }
 
 function build(brain, options = {}) {
@@ -371,13 +386,16 @@ function build(brain, options = {}) {
     if (!project) throw new BrainError('NO_PROJECT', `This brain has no project "${options.project}".`, snapshot.projects.length ? `Name one by its folder: ${snapshot.projects.map((one) => one.name).join(', ')}.` : 'It has no projects yet.');
   }
   const given = { ...options, brain, project: project ? project.name : '' };
-  const { page, whole } = render(pageData(snapshot, given), pageData(snapshot, { ...given, published: true }), project ? `${line(project.title, 60)} dashboard` : '');
+  const { page, whole, shell, data } = render(pageData(snapshot, given), pageData(snapshot, { ...given, published: true }), project ? `${line(project.title, 60)} dashboard` : '');
   ensureIgnored(brain);   // the copy kept for publishing is this machine's, never committed
   const put = (parts, text) => { const file = path.join(brain, ...parts); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); return file; };
   const name = project ? `dashboard-${project.name.replace(/[^A-Za-z0-9_.-]/g, '-')}.html` : '';
   return {
     file: put(project ? ['output', name] : LOCAL, whole), publish: put(project ? [...PUBLISHED.slice(0, -1), name] : PUBLISHED, page),
     ...(project ? { project: project.name } : {}),
+    // My view in two files: `shell` is published as index.html when the artifact has none or another
+    // one (compare `shell_sha256` with the artifact's own index.html), `data` as data.json at every refresh.
+    ...(project ? {} : twoFiles(put, shell, data, snapshot.artifact_page)),
     generated_at: snapshot.generated_at, artifact: project ? https((snapshot.dashboards || {})[project.name.toLowerCase()]) || null : snapshot.artifact, auto: snapshot.auto,
     waiting: snapshot.notifications.count, meetings: Array.isArray(options.meetings) ? options.meetings.length : null,
     // What the published page must declare. The command center keeps its own small store, so that what

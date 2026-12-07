@@ -1039,10 +1039,10 @@ document.addEventListener('DOMContentLoaded', function () {
 </script>
 <script type="application/json" id="cogby-data">__COGBY_DATA__</script>
 <script>
-(function () {
+// The whole page, started once with its information: the block above on a file opened from disk, the
+// file beside the page where it is published (see the end of this script).
+function cogbyStart(data) {
   'use strict';
-  var data = {};
-  try { data = JSON.parse(document.getElementById('cogby-data').textContent) || {}; } catch (e) { data = {}; }
   var notes = data.notifications || { waiting: [], acted: [], count: 0, oldest_days: null };
   var meetings = data.meetings || null;            // null: no calendar was read for this page
   var projects = data.projects || [];
@@ -3945,5 +3945,22 @@ document.addEventListener('DOMContentLoaded', function () {
     window.addEventListener('focus', talkCheck);
     Promise.resolve().then(function () { return window.claude.use('db'); }).then(function (store) { db = store || null; flush(); sendOut(); render(); watchStatus(); }, function () { db = null; render(); });
   }
+}
+// Where the information is. A file opened from disk carries it in the block above. The published page
+// carries only the name of a file beside it: a refresh replaces that file and leaves the page alone.
+(function () {
+  'use strict';
+  var given = {};
+  try { given = JSON.parse(document.getElementById('cogby-data').textContent) || {}; } catch (e) { given = {}; }
+  var name = typeof given.data_file === 'string' && /^[a-z0-9-]+\.json$/.test(given.data_file) ? given.data_file : '';
+  if (!name || typeof fetch !== 'function') { cogbyStart(given); return; }
+  var view = document.getElementById('view'); var note = document.createElement('p'); note.className = 'soft'; note.id = 'loading';
+  note.textContent = 'Loading your information…'; view.appendChild(note);
+  var over = false;
+  var fail = function () { if (over) return; over = true; note.textContent = 'Your information could not be loaded. Ask Cogby to refresh My view.'; };
+  var timer = setTimeout(fail, 10000);
+  fetch(name, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('no file'); return r.json(); }).then(function (d) {
+    if (over) return; over = true; clearTimeout(timer); view.textContent = ''; cogbyStart(d && typeof d === 'object' ? d : {});
+  }, function () { clearTimeout(timer); fail(); });
 })();
 </script>

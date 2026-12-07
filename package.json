@@ -1,6 +1,6 @@
 {
   "name": "cogby-plugin",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "The cogby Claude Code plugin.",
   "scripts": {

@@ -83,3 +83,18 @@ Never make one unasked.
   center, so the project's card and view link to the page.
 - That page has no store: what the owner chooses on it leaves as **Copy prompt**.
 - Refresh a project's dashboard when the owner asks, not at wrap-up.
+
+## The page in two files
+
+Where the session can publish from files, a refresh sends the information, not the page. The build
+gives `shell` (the page with no information in it, to publish as `index.html`, and its
+`shell_sha256`), `data` (its information, to publish as `data.json`) and `page_on_artifact`.
+
+- List the artifact's files. When `page_on_artifact` is not empty, the artifact's `index.html` has
+  that sha256 and it has a `data.json`: publish `data` alone as `data.json`, in patch mode. The
+  page stays as it is.
+- Otherwise (a first publish, a new Cogby, a page another session replaced): publish `shell` as
+  `index.html` and `data` as `data.json` together, list the files again, and record the page:
+  `cogby view artifact <url> --page <shell_sha256>:<the artifact's index.html sha256>`. The artifact
+  rewrites a page a little, so the two differ.
+- Where files cannot be published, publish the one-file `publish` as before.

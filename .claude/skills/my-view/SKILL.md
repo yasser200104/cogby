@@ -105,7 +105,7 @@ Then build: `cogby view --html [--meetings <file.json>] [--runs <file.json>] [--
 It writes two files inside the brain and returns their paths:
 
 - `file`: `output/brain-view.html`, the whole page, to open from disk.
-- `publish`: the same page in the shape an artifact is published in.
+- `publish`: the same page in the shape an artifact is published in (`shell` and `data`: in two files).
 
 It also returns `artifact` (where the page is published, or null) and `capabilities`.
 
@@ -116,7 +116,8 @@ If it fails with "No brain found", say so and offer to set one up. Do not draw a
 **If this session has the `Artifact` tool** (it may be listed without being loaded: where the session can search
 its tools, search for it before deciding there is none)**:**
 
-- Publish the `publish` file with the returned `capabilities` (`{ "db": {} }`): that store is how
+- **Publishing from files: send the information alone when you can**, as `the-other-tabs.md` says ("The page in two files").
+- Publish with the returned `capabilities` (`{ "db": {} }`): that store is how
   what the owner presses on the page reaches a session. `artifact` is a link: publish to that url,
   so it stays one page. `artifact` is null: publish a new private artifact and record the link
   with `cogby view --artifact <url> --slug <the page's id>` (tool `view`, action `artifact`): the id

@@ -106,3 +106,33 @@ test('what the owner pressed on the page is there on the next build: read, tagge
   assert.deepEqual([after.plan.next.approved, after.plan.next.proposed, after.plan.next.items.map((one) => one.title)], [true, false, ['Onboard Mira']]);
   assert.deepEqual(after.apps.items.map((one) => one.name), ['Team wiki']);
 });
+
+test('the page is also built in two files: the page with no information in it, and its information beside it', (t) => {
+  const { run } = brain(t);
+  run(['todo', 'add', 'Call the Harbor client', '--source', 'test']);
+  const first = run(['view', '--html']);
+  const shell = fs.readFileSync(first.shell, 'utf8');
+  const slot = JSON.parse(/<script type="application\/json" id="cogby-data">([\s\S]*?)<\/script>/.exec(shell)[1]);
+  assert.deepEqual(slot, { data_file: 'data.json' }, 'the page names its file and holds nothing else');
+  assert.ok(!shell.includes('Call the Harbor client'), 'no information in the page itself');
+  const data = JSON.parse(fs.readFileSync(first.data, 'utf8'));
+  assert.ok(data.todos.some((one) => one.text === 'Call the Harbor client'), 'the information is in the file beside it');
+  assert.equal(path.basename(first.data), 'data.json');
+  assert.equal(first.shell_sha256, require('crypto').createHash('sha256').update(shell).digest('hex'));
+  // New information changes the file, never the page.
+  run(['todo', 'add', 'Send the estimate', '--source', 'test']);
+  const second = run(['view', '--html']);
+  assert.equal(second.shell_sha256, first.shell_sha256, 'the page is the same after a refresh');
+  assert.ok(JSON.parse(fs.readFileSync(second.data, 'utf8')).todos.some((one) => one.text === 'Send the estimate'));
+  // The published file keeps no folder path of this machine, as the one-file page does.
+  assert.ok(data.sources.every((source) => source.path === ''));
+  // Once the page is recorded as published, the build says under which sha256 the artifact serves it.
+  assert.equal(first.page_on_artifact, '');
+  const served = 'a'.repeat(64);
+  run(['view', 'artifact', 'https://claude.ai/artifact/abc', '--page', `${first.shell_sha256}:${served}`]);
+  assert.equal(run(['view', '--html']).page_on_artifact, served);
+  run(['view', 'artifact', 'https://claude.ai/artifact/abc', '--page', `${'b'.repeat(64)}:${served}`]);
+  assert.equal(run(['view', '--html']).page_on_artifact, '', 'another page was published: send both again');
+  // A project's dashboard stays one file.
+  assert.equal(first.project, undefined);
+});

@@ -48,8 +48,9 @@ const HELP = `Brain commands:
                                               (--artifact URL --project NAME records where it was published)
   view auto on | off | status                 Keep the view page up to date on its own, after onboarding and at each
                                               wrap-up (the default), or make it only when asked
-  view artifact <URL|none> [--project NAME] [--slug ID]
-                                              The same as --artifact: where the page was published (--slug: its id there)
+  view artifact <URL|none> [--project NAME] [--slug ID] [--page BUILT:SERVED]
+                                              The same as --artifact: where the page was published (--slug: its id there;
+                                              --page: the page file published there, its sha256 as built and as served)
   view seen <key> [<key> …] | unseen <key>    What you have seen in the page's inbox. A key is an item as the page
                                               names it: a notification's id (ntf-…), promise:<page>#<row>, or
                                               routine:<title>|<date>
@@ -585,7 +586,7 @@ function human(command, result) {
     return `App ${result.app.id}: ${result.status}${result.tag ? ` "${result.tag}"` : ''} · ${result.app.name}${saved(result)}`;
   }
   if (command === 'view') {
-    if (result.publish) return `${result.project ? `Dashboard for ${result.project}` : 'Command center'} built: ${result.file}\nTo publish: ${result.publish}${result.artifact ? `\nPublished at: ${result.artifact}` : ''}\n${result.waiting} waiting for you${result.meetings === null ? ', no calendar read' : `, ${result.meetings} meetings`}.`;
+    if (result.publish) return `${result.project ? `Dashboard for ${result.project}` : 'Command center'} built: ${result.file}\nTo publish: ${result.publish}${result.shell ? `\nIn two files: ${result.shell} (the page, sha256 ${result.shell_sha256}${result.page_on_artifact ? `, already published: send the information alone while the artifact's index.html is ${result.page_on_artifact}` : ', not published yet: send both'}) and ${result.data} (its information)` : ''}${result.artifact ? `\nPublished at: ${result.artifact}` : ''}\n${result.waiting} waiting for you${result.meetings === null ? ', no calendar read' : `, ${result.meetings} meetings`}.`;
     if (result.projects === undefined && result.auto !== undefined) {
       const where = result.artifact ? ` It is published at ${result.artifact}` : '';
       if (result.switched === 'off') return `View: made only when you ask for it. Nothing is published or refreshed on its own any more.${result.artifact ? ` The page already published stays where it is until you delete it: ${result.artifact}` : ''}`;
@@ -810,7 +811,7 @@ function notifyCommand(brain, args, flags, env) {
 // What My view keeps and sends back (core/brain/apps.cjs, viewstate.cjs, promises.cjs, plan.cjs,
 // apply.cjs). Their commands and flags are named here, apart from the lists at the top.
 for (const name of ['apps', 'promises', 'plan']) COMMANDS.add(name);
-for (const flag of ['--group', '--account', '--detail', '--projects', '--week', '--file', '--slug']) VALUE_FLAGS.add(flag);
+for (const flag of ['--group', '--account', '--detail', '--projects', '--week', '--file', '--slug', '--page']) VALUE_FLAGS.add(flag);
 for (const flag of ['--artifacts', '--glance', '--answered']) VALUE_FLAGS.add(flag);
 BOOL_FLAGS.add('--force');
 
@@ -1073,7 +1074,7 @@ function run(parsed, io) {
     }
     if (VIEW_WORDS.includes(args[0])) return viewWords(where(), args, flags, { env, actor }, cwd);
     // `view artifact <URL|none>` is `view --artifact <URL|none>` spelled as a word.
-    if (args[0] === 'artifact' && args.length === 2 && flags.artifact === undefined && !flags.html) return require('./view.cjs').setArtifact(where(), args[1], flags.project, flags.slug);
+    if (args[0] === 'artifact' && args.length === 2 && flags.artifact === undefined && !flags.html) return require('./view.cjs').setArtifact(where(), args[1], flags.project, flags.slug, flags.page);
     if (args.length) throw usage('cogby view [--json] [--html [--meetings FILE] [--runs FILE] [--sessions FILE] [--tasks FILE] [--week FILE] [--artifacts FILE] [--glance FILE] [--answered N]] [--artifact URL|none] [--project NAME] | cogby view auto on|off|status');
     if (flags.html) {
       let meetings; let runs; let sessions; let tasks;
@@ -1109,7 +1110,7 @@ function run(parsed, io) {
       }
       return require('./center.cjs').build(where(), { week, artifacts, glance, answered, meetings, runs, sessions, tasks, meetingsReadAt: new Date().toTimeString().slice(0, 5), project: flags.project });
     }
-    return flags.artifact !== undefined ? require('./view.cjs').setArtifact(where(), flags.artifact, flags.project, flags.slug) : require('./view.cjs').view(where());
+    return flags.artifact !== undefined ? require('./view.cjs').setArtifact(where(), flags.artifact, flags.project, flags.slug, flags.page) : require('./view.cjs').view(where());
   }
   if (command === 'around') {
     // Part of the map: with it switched off there is no such command, as in 0.4.0.
